@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+- **gpSP: faster ROM hacks with custom sound mixers.** Many FireRed hacks
+  use a sound mixer that rewrites its own code in IWRAM before each channel.
+  gpSP now ends a RAM code block after each store-multiple, so this costs one
+  translation-cache flush per mixer call instead of four. In two PSP-3000
+  runs of Pokemon Journey from the same save state, average speed rose from
+  23 to 50 fps, and RAM cache flushes fell from 67 to 18 per frame. Heavy
+  scenes still dip. Games that run code only from ROM are unaffected.
+- **gpSP: translated RAM code is reused.** When a game rewrites code in RAM,
+  gpSP keeps the old translations and brings one back if the code, and every
+  block it jumps to, is unchanged. In Pokemon Journey this avoids about 96% of
+  RAM translations. Video, sound and machine state matched the old path
+  exactly in host tests of six games. A 107-second run on a PSP-3000 held
+  59.8 fps with no audio underruns, and 98% of the RAM blocks it needed were
+  reused.
+- **Less time waiting for the GPU.** The game picture and its border are
+  drawn in narrow columns that suit the GE texture cache, skipping the empty
+  parts of the border, and gpSP keeps emulating skipped frames while the GPU
+  draws. On a PSP-3000, Pokemon Journey from the same save state rose from
+  50 to 57 fps on average, with about a quarter of the audio underruns.
+- **gpSP: more detail in the log.** The line written when a game closes now
+  includes RAM translation-cache flushes, frames run and translation reuse.
+
 ## v1.0.0-beta.8
 
 External, installable themes and the first Gallery-style community package.

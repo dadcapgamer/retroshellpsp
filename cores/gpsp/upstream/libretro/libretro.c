@@ -1299,11 +1299,26 @@ void retro_unload_game(void)
       extern u32 gamepak_page_faults;
       extern u32 rom_cache_flushes;
       extern u32 gamepak_buffer_count;
+      extern u32 ram_cache_flushes;
+      extern u32 gba_frames_run;
+      u32 frames = gba_frames_run ? gba_frames_run : 1;
       log_cb(RETRO_LOG_INFO,
-             "[gpSP]: rom cache %u MB, page faults %u, jit rom flushes %u\n",
+             "[gpSP]: rom cache %u MB, page faults %u, jit rom flushes %u, "
+             "jit ram flushes %u over %u frames (%u.%02u per frame)\n",
              (unsigned)gamepak_buffer_count,
              (unsigned)gamepak_page_faults,
-             (unsigned)rom_cache_flushes);
+             (unsigned)rom_cache_flushes,
+             (unsigned)ram_cache_flushes,
+             (unsigned)gba_frames_run,
+             (unsigned)(ram_cache_flushes / frames),
+             (unsigned)((ram_cache_flushes % frames) * 100 / frames));
+      {
+         extern u32 ram_blocks_translated, ram_blocks_reused, ram_full_resets;
+         log_cb(RETRO_LOG_INFO,
+                "[gpSP]: ram blocks translated %u, reused %u, full resets %u\n",
+                (unsigned)ram_blocks_translated, (unsigned)ram_blocks_reused,
+                (unsigned)ram_full_resets);
+      }
    }
 
    if (libretro_ff_enabled)

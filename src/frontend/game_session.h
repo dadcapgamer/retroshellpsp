@@ -117,6 +117,10 @@ private:
     u32 m_uploadedFrameSequence = UINT32_MAX;
     float m_borderX = 0.f, m_borderY = 0.f;
     float m_borderW = 0.f, m_borderH = 0.f;
+    /* The parts of the border that are not fully transparent. Blending the
+     * empty window over the game as well only costs GPU time. */
+    struct BorderTile { s16 x, y, w, h; };
+    std::vector<BorderTile> m_borderTiles;
 
     int m_menuRow = RS_PAUSE_RESUME;
     int m_slot = 0;

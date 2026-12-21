@@ -66,7 +66,7 @@
       "license": "GPL-2.0",
       "licenseFile": "cores/gpsp/upstream/COPYING",
       "retainedSource": "cores/gpsp/upstream",
-      "sourceTreeSha256": "820738cf4cd2bc7d37f2499f504a4a564ab19156f5c9e528ebed98435650eaa5",
+      "sourceTreeSha256": "bd39f71ad167fd673101828b36f02ba0e47be8a416d6f21e98fd96a5ef462606",
       "localPatches": [
         "cores/gpsp/CMakeLists.txt: enable the PSP MIPS dynarec with an 8 MiB paged ROM cache and PSP-specific audio defaults",
         "cores/gpsp/upstream/libretro/libretro.c: honour the standard frontend video-disable bit on PSP audio-recovery frames",
@@ -75,9 +75,11 @@
         "cores/shared/rs_libretro_shim.cpp: throttle recurring video warnings; an unbuffered per-frame Memory Stick write collapses the frame budget on real hardware",
         "cores/shared/rs_libretro_shim.cpp: export rs_psp_core_available() so cores can size their caches from the arena instead of a compile-time constant",
         "cores/gpsp/upstream/gba_memory.c: size the ROM page cache from host-available arena instead of a fixed ROM_BUFFER_SIZE count",
-        "cores/gpsp/upstream/gba_memory.c, cpu_threaded.c, libretro/libretro.c: count ROM page faults and JIT ROM-cache flushes, reported once at unload",
+        "cores/gpsp/upstream/gba_memory.c, cpu_threaded.c, main.c, libretro/libretro.c: count ROM page faults, JIT ROM- and RAM-cache flushes and frames run, reported once at unload",
         "cores/gpsp/upstream/common.h and CMakeLists.txt: render PSP-native BGR555 into a 256-pixel-pitch surface for direct GE sampling",
-        "cores/gpsp/upstream/gba_memory.c: apply exact, payload-fingerprinted compatibility profiles for validated ROM hacks without distributing ROM data"
+        "cores/gpsp/upstream/gba_memory.c: apply exact, payload-fingerprinted compatibility profiles for validated ROM hacks without distributing ROM data",
+        "cores/gpsp/upstream/cpu_threaded.c: end RAM blocks after a store-multiple so self-modifying sound mixers in ROM hacks flush the RAM translation cache once per call instead of once per stm (ported from EmuStation 0.9.4)",
+        "cores/gpsp/upstream/cpu_threaded.c, libretro/libretro.c and CMakeLists.txt: keep translated RAM blocks across self-modifying-code flushes and reuse one only when its GBA code and every directly linked block are unchanged (RS_GPSP_RAM_REUSE)"
       ],
       "compilerFlags": [
         "-O3",
@@ -86,6 +88,7 @@
         "-DHAVE_DYNAREC",
         "-DMIPS_ARCH",
         "-DSMALL_TRANSLATION_CACHE",
+        "-DRS_GPSP_RAM_REUSE",
         "-DROM_BUFFER_SIZE=8",
         "-DRS_GPSP_PSP_DEFAULTS",
         "-DRS_GPSP_DIRECT_FRAMEBUFFER",

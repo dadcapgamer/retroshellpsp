@@ -178,6 +178,28 @@ bool GameSession::loadBorder() {
                         ((b >> 4) << 8) | ((a >> 4) << 12));
     }
     stbi_image_free(rgba);
+    /* 32-pixel columns split into runs of 16-row cells holding anything
+     * visible: narrow for the GE texture cache, and few enough to batch. */
+    m_borderTiles.clear();
+    constexpr int TILE_W = 32, TILE_H = 16;
+    for (int x = 0; x < w; x += TILE_W) {
+        const int tw = std::min(TILE_W, w - x);
+        int runStart = -1;
+        for (int y = 0; y < h; y += TILE_H) {
+            const int yEnd = std::min(y + TILE_H, h);
+            bool visible = false;
+            for (int py = y; py < yEnd && !visible; py++)
+                for (int px = x; px < x + tw && !visible; px++)
+                    visible = (packed[py * w + px] >> 12) != 0;
+            if (visible && runStart < 0) runStart = y;
+            if (runStart >= 0 && (!visible || yEnd == h)) {
+                const int end = visible ? yEnd : y;
+                m_borderTiles.push_back({s16(x), s16(runStart), s16(tw),
+                                         s16(end - runStart)});
+                runStart = -1;
+            }
+        }
+    }
     const bool ok = gfx::Renderer::createTexture(
         m_borderTex, w, h, GU_PSM_4444, packed, /*dynamic=*/false);
     std::free(packed);
@@ -482,7 +504,8 @@ launch::Action GameSession::failureAction(App& app) const {
     return cores >= needed ? launch::Action::ChooseCore : launch::Action::None;
 }
 
-void GameSession::systemSuspend(App&) {
+void GameSession::systemSuspend(App& app) {
+    app.renderer().finishPresent();
     m_systemSuspended = true;
     audio::setPaused(true);
 
@@ -528,6 +551,7 @@ void GameSession::systemResume(App& app) {
 void GameSession::teardown(App& app, bool restoreFrontend) {
     if (m_teardownComplete) return;
     m_teardownComplete = true;
+    app.renderer().finishPresent();   /* the GPU may still sample the core */
     log::setDeferred(false);
 
     audio::setPaused(true);
@@ -743,7 +767,6 @@ void GameSession::updateRunning(App& app, float dt) {
         app.padMutable().refreshHeld();
         buttons = mapButtons(app.pad());
         host::setInputState(buttons);
-        const u32 frameStart = sceKernelGetSystemTimeLow();
         /* With multiple wall-due or recovery frames, skip obsolete
          * intermediate images and present the newest. This guarantees
          * forward visual progress even when recovery cannot reach its high
@@ -756,6 +779,12 @@ void GameSession::updateRunning(App& app, float dt) {
             if (renderVideo) m_skipPhase = 0;
             else m_skipPhase++;
         }
+        /* gpSP draws straight into the surface the GPU samples, and only on
+         * rendered frames: wait for the GPU there, let it work alongside
+         * the skipped ones. */
+        if (renderVideo) app.renderer().finishPresent();
+        else app.renderer().pollPresent();
+        const u32 frameStart = sceKernelGetSystemTimeLow();
         const u32 sequenceBefore = m_cores.core().frame().sequence;
         m_cores.core().runFrame(buttons, renderVideo);
         const u32 frameUs = sceKernelGetSystemTimeLow() - frameStart;
@@ -796,6 +825,7 @@ void GameSession::updateRunning(App& app, float dt) {
                 break;
         }
     }
+    if (gpspRecovery) app.renderer().deferNextPresent();
     if (m_emuAccum > period) m_emuAccum = period;
     if (ran > 0) {
         m_videoProbe.observe(m_cores.core().frame());
@@ -1500,12 +1530,23 @@ void GameSession::drawFrame(App& app) {
     }
     r.setTexFilter(m_nearestFilter ? gfx::TexFilter::Nearest
                                    : gfx::TexFilter::Linear);
-    r.sprite(m_frameTex, 0, 0, f.width, f.height,
-             dx, dy, dw, dh, rsHex(0xFFFFFF));
+    r.spriteColumns(m_frameTex, 0, 0, f.width, f.height,
+                    dx, dy, dw, dh, rsHex(0xFFFFFF));
     if (m_scaleMode == ScaleMode::Border && m_borderTex.valid()) {
         r.setTexFilter(gfx::TexFilter::Nearest);
-        r.sprite(m_borderTex, 0, 0, RS_SCREEN_W, RS_SCREEN_H,
-                 0, 0, RS_SCREEN_W, RS_SCREEN_H, rsHex(0xFFFFFF));
+        const int n = int(m_borderTiles.size());
+        if (n) {
+            gfx::VertT* v = r.beginSprites(m_borderTex, n);
+            const u32 white = rsHex(0xFFFFFF);
+            for (int i = 0; i < n; i++) {
+                const BorderTile& t = m_borderTiles[i];
+                const float x0 = t.x, y0 = t.y;
+                const float x1 = t.x + t.w, y1 = t.y + t.h;
+                v[i * 2 + 0] = {x0, y0, white, x0, y0, 0.f};
+                v[i * 2 + 1] = {x1, y1, white, x1, y1, 0.f};
+            }
+            r.endSprites(v, n);
+        }
     }
     r.setTexFilter(gfx::TexFilter::Linear);
 }
