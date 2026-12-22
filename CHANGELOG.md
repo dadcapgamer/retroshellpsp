@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Screen effects, color and LCD ghosting.** Brought over from EmuStation
+  0.9.4. Pause menu > Screen Effects offers Scanlines, LCD grid, LCD3x,
+  CRT (PVM) and CRT (TV) in three strengths; the GBA screen's softer colors
+  or a tint (Game Boy green, Game Boy Pocket, Game Boy Light, red on black,
+  sepia, greyscale); and LCD ghosting. Changes show at once behind the menu
+  and are saved like the filter, per emulator or per game. The graphics chip
+  does the work and video memory holds it, so the memory left for games is
+  unchanged. Standalone emulators (Snes9xTYL, FrogGBA) draw their own picture
+  and do not have these. Checked by hand on a PSP; no speed figures were
+  recorded.
 - **gpSP: faster ROM hacks with custom sound mixers.** Many FireRed hacks
   use a sound mixer that rewrites its own code in IWRAM before each channel.
   gpSP now ends a RAM code block after each store-multiple, so this costs one

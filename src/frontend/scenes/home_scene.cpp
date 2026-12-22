@@ -690,10 +690,11 @@ void HomeScene::loadStatePreview(App& app) {
         }
         return;
     }
-    static u16 thumb[save::THUMB_W * save::THUMB_H];
-    if (save::loadThumb(m_detailGame, m_stateIdx, thumb) &&
+    std::vector<u16> thumb(save::THUMB_W * save::THUMB_H);
+    if (save::loadThumb(m_detailGame, m_stateIdx, thumb.data()) &&
         gfx::Renderer::createTexture(m_preview, save::THUMB_W, save::THUMB_H,
-                                     GU_PSM_5650, thumb, /*dynamic=*/true)) {
+                                     GU_PSM_5650, thumb.data(),
+                                     /*dynamic=*/true)) {
         m_previewW = save::THUMB_W;
         m_previewH = save::THUMB_H;
         m_previewLegacy = true;

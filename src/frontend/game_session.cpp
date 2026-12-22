@@ -37,6 +37,17 @@ namespace {
 
 /* Pause rows on screen at once; the list scrolls past that. */
 constexpr int PAUSE_VISIBLE_ROWS = 8;
+/* The pause menu's rows. Shared items keep the order native adapters follow
+ * (rs_pause_menu.h); Screen Effects exists only here, where RetroShell draws
+ * the game itself. */
+constexpr int PAUSE_SCREEN_EFFECTS = RS_PAUSE_ITEM_COUNT;
+constexpr int PAUSE_ROWS[] = {
+    RS_PAUSE_RESUME,       RS_PAUSE_SAVE_STATE, RS_PAUSE_LOAD_STATE,
+    RS_PAUSE_RESET,        RS_PAUSE_ASPECT_RATIO, RS_PAUSE_FILTER,
+    PAUSE_SCREEN_EFFECTS,  RS_PAUSE_SCREENSHOT,
+    RS_PAUSE_EMULATOR_SETTINGS, RS_PAUSE_EXIT};
+constexpr int PAUSE_ROW_COUNT = int(sizeof PAUSE_ROWS / sizeof PAUSE_ROWS[0]);
+static_assert(PAUSE_ROW_COUNT == RS_PAUSE_ITEM_COUNT + 1);
 /* Emulator Settings option rows on screen; Apply & Restart sits below. */
 constexpr int SETTINGS_VISIBLE_ROWS = 6;
 /* Row 0 of Emulator Settings is "Save for"; the options follow it. */
@@ -281,6 +292,10 @@ bool GameSession::startCore(App& app) {
                                                   : ScaleMode::Fit;
     m_nearestFilter =
         cfg::option(m_game.pathHash, core, "filter") == "nearest";
+    for (int i = 0; i < fx::SETTING_COUNT; i++)
+        m_fxValue[i] = fx::indexOf(
+            fx::SETTINGS[i],
+            cfg::option(m_game.pathHash, core, fx::SETTINGS[i].key).c_str());
 
     /* 1. Evict frontend caches (the arena/vram space becomes the core's). */
     app.evictForCore();
@@ -474,6 +489,12 @@ bool GameSession::startCore(App& app) {
     else
         RS_LOGI("session: deep recovery cap %d, exit %u frames",
                 MAX_DEEP_RECOVERY, unsigned(AUDIO_RECOVERY_EXIT));
+    if (screenFx().any())
+        RS_LOGI("session: screen effect %s (%s), color %s, ghosting %s",
+                fx::SETTINGS[fx::EFFECT].values[m_fxValue[fx::EFFECT]].value,
+                fx::SETTINGS[fx::STRENGTH].values[m_fxValue[fx::STRENGTH]].value,
+                fx::SETTINGS[fx::COLOR].values[m_fxValue[fx::COLOR]].value,
+                fx::SETTINGS[fx::GHOSTING].values[m_fxValue[fx::GHOSTING]].value);
     RS_LOGI("session: frame skip %s, audio buffer +%u frames",
             m_frameSkip ? "fixed" : "auto", unsigned(m_audioExtra));
     if (m_frameSkip) RS_LOGI("session: frame skip draws 1 in %d", m_frameSkip + 1);
@@ -515,7 +536,7 @@ void GameSession::systemSuspend(App& app) {
      * exactly where it was. */
     if (m_state == State::Running) {
         m_state = State::Menu;
-        m_menuRow = RS_PAUSE_RESUME;
+        m_menuRow = 0;
         m_menuPos.snap(0.f);
         m_menuScroll.snap(0.f);
         m_menuFade.t = 1.f;
@@ -532,11 +553,12 @@ void GameSession::systemResume(App& app) {
      * transition here as a fallback. */
     if (m_state == State::Running) {
         m_state = State::Menu;
-        m_menuRow = RS_PAUSE_RESUME;
+        m_menuRow = 0;
         m_menuPos.snap(0.f);
         m_menuScroll.snap(0.f);
         m_menuFade.t = 1.f;
     }
+    m_screenFx.invalidate();
     m_emuAccum = 0.f;
     m_audioRecovery = false;
     resetPerfWindow();
@@ -946,8 +968,9 @@ void GameSession::openMenu(App& app) {
     resetPerfWindow();
     m_state = State::Menu;
     m_settingsOpen = false;
+    m_screenOpen = false;
     m_saveAsk = false;
-    m_menuRow = RS_PAUSE_RESUME;
+    m_menuRow = 0;
     m_menuPos.snap(0.f);
     m_menuScroll.snap(0.f);
     m_menuFade.start(0.18f);
@@ -1141,6 +1164,9 @@ void GameSession::setScope(App& app, bool game) {
                                m_opts[i]->values[m_optValue[i]].value);
         cfg::setGameOption(hash, "scale", scaleOptionName(m_scaleMode));
         cfg::setGameOption(hash, "filter", m_nearestFilter ? "nearest" : "linear");
+        for (int i = 0; i < fx::SETTING_COUNT; i++)
+            cfg::setGameOption(hash, fx::SETTINGS[i].key,
+                               fx::SETTINGS[i].values[m_fxValue[i]].value);
         cfg::setGameOption(hash, cfg::SCOPE_KEY, "game");
         app.toast("Settings now saved for this game only");
     } else {
@@ -1162,6 +1188,12 @@ void GameSession::setScope(App& app, bool game) {
                     : scale.empty() && hasBorder      ? ScaleMode::Border
                                                       : ScaleMode::Fit;
         m_nearestFilter = cfg::coreOption(core, "filter") == "nearest";
+        for (int i = 0; i < fx::SETTING_COUNT; i++) {
+            cfg::setGameOption(hash, fx::SETTINGS[i].key, "");
+            m_fxValue[i] = fx::indexOf(
+                fx::SETTINGS[i],
+                cfg::coreOption(core, fx::SETTINGS[i].key).c_str());
+        }
         app.toast("Settings now follow this emulator");
     }
     m_scopeGame = game;
@@ -1233,10 +1265,25 @@ void GameSession::restartWithSettings(App& app, int slot) {
     exitToHome(app);
 }
 
-/* Aspect ratio and filter changed in the pause menu are saved straight
+/* Aspect ratio, filter and screen effects changed in the pause menu are saved straight
  * away (the game is paused, so Memory Stick I/O is fine), so quitting
  * through HOME or a power-off keeps them. */
 void GameSession::flushVideoOptions() {
+    /* Each stored option is a file write: only what changed. */
+    for (int i = 0; i < fx::SETTING_COUNT; i++)
+        if (m_fxDirty & (1u << i))
+            cfg::storeOption(m_game.pathHash, m_coreName.c_str(),
+                             fx::SETTINGS[i].key,
+                             fx::SETTINGS[i].values[m_fxValue[i]].value);
+    if (m_fxDirty) {
+        const auto name = [this](int i) {
+            return fx::SETTINGS[i].values[m_fxValue[i]].value;
+        };
+        RS_LOGI("session: screen effect %s (%s), color %s, ghosting %s",
+                name(fx::EFFECT), name(fx::STRENGTH), name(fx::COLOR),
+                name(fx::GHOSTING));
+    }
+    m_fxDirty = 0;
     if (!m_videoOptionsDirty) return;
     m_videoOptionsDirty = false;
     cfg::storeOption(m_game.pathHash, m_coreName.c_str(), "scale",
@@ -1245,12 +1292,43 @@ void GameSession::flushVideoOptions() {
                      m_nearestFilter ? "nearest" : "linear");
 }
 
+gfx::ScreenFx::Settings GameSession::screenFx() const {
+    gfx::ScreenFx::Settings s;
+    s.effect = m_fxValue[fx::EFFECT];
+    s.strength = m_fxValue[fx::STRENGTH];
+    s.color = m_fxValue[fx::COLOR];
+    s.ghosting = m_fxValue[fx::GHOSTING];
+    return s;
+}
+
+/* The picture behind the panel shows each change at once. */
+void GameSession::updateScreenPanel(App& app) {
+    const auto& pad = app.pad();
+    if (pad.navPressed(PSP_CTRL_UP) && m_screenRow > 0) m_screenRow--;
+    if (pad.navPressed(PSP_CTRL_DOWN) && m_screenRow < fx::SETTING_COUNT - 1)
+        m_screenRow++;
+    int dir = 0;
+    if (pad.navPressed(PSP_CTRL_LEFT)) dir = -1;
+    if (pad.navPressed(PSP_CTRL_RIGHT) || pad.isPressed(PSP_CTRL_CROSS)) dir = 1;
+    if (dir && (m_screenRow != fx::STRENGTH || m_fxValue[fx::EFFECT])) {
+        const int count = fx::SETTINGS[m_screenRow].count;
+        int& v = m_fxValue[m_screenRow];
+        v = (v + dir + count) % count;
+        m_fxDirty |= 1u << m_screenRow;
+    }
+    if (pad.isPressed(PSP_CTRL_CIRCLE)) m_screenOpen = false;
+}
+
 void GameSession::updateMenu(App& app) {
     const auto& pad = app.pad();
     auto& core = m_cores.core();
     flushVideoOptions();
     if (m_settingsOpen) {
         updateSettings(app);
+        return;
+    }
+    if (m_screenOpen) {
+        updateScreenPanel(app);
         return;
     }
     if (m_saveAsk) {
@@ -1271,11 +1349,11 @@ void GameSession::updateMenu(App& app) {
 
     if (pad.navPressed(PSP_CTRL_UP) && m_menuRow > 0) m_menuRow--;
     if (pad.navPressed(PSP_CTRL_DOWN) &&
-        m_menuRow < RS_PAUSE_ITEM_COUNT - 1)
+        m_menuRow < PAUSE_ROW_COUNT - 1)
         m_menuRow++;
 
-    if (m_menuRow == RS_PAUSE_SAVE_STATE ||
-        m_menuRow == RS_PAUSE_LOAD_STATE) {
+    if (PAUSE_ROWS[m_menuRow] == RS_PAUSE_SAVE_STATE ||
+        PAUSE_ROWS[m_menuRow] == RS_PAUSE_LOAD_STATE) {
         if (pad.navPressed(PSP_CTRL_LEFT) && m_slot > 0) m_slot--;
         if (pad.navPressed(PSP_CTRL_RIGHT) && m_slot < save::SLOTS - 1)
             m_slot++;
@@ -1288,10 +1366,10 @@ void GameSession::updateMenu(App& app) {
         m_scaleMode = static_cast<ScaleMode>(mode);
         m_videoOptionsDirty = true;
     };
-    if (m_menuRow == RS_PAUSE_ASPECT_RATIO) {
+    if (PAUSE_ROWS[m_menuRow] == RS_PAUSE_ASPECT_RATIO) {
         if (pad.navPressed(PSP_CTRL_LEFT)) cycleAspect(-1);
         if (pad.navPressed(PSP_CTRL_RIGHT)) cycleAspect(1);
-    } else if (m_menuRow == RS_PAUSE_FILTER &&
+    } else if (PAUSE_ROWS[m_menuRow] == RS_PAUSE_FILTER &&
                (pad.navPressed(PSP_CTRL_LEFT) ||
                 pad.navPressed(PSP_CTRL_RIGHT))) {
         m_nearestFilter = !m_nearestFilter;
@@ -1304,7 +1382,7 @@ void GameSession::updateMenu(App& app) {
     }
 
     if (!pad.isPressed(PSP_CTRL_CROSS)) return;
-    switch (m_menuRow) {
+    switch (PAUSE_ROWS[m_menuRow]) {
         case RS_PAUSE_RESUME:
             resumeGame();
             break;
@@ -1341,6 +1419,10 @@ void GameSession::updateMenu(App& app) {
         case RS_PAUSE_FILTER:
             m_nearestFilter = !m_nearestFilter;
             m_videoOptionsDirty = true;
+            break;
+        case PAUSE_SCREEN_EFFECTS:
+            m_screenOpen = true;
+            m_screenRow = 0;
             break;
         case RS_PAUSE_SCREENSHOT: {
             char path[128];
@@ -1388,7 +1470,7 @@ void GameSession::update(App& app, float dt) {
             m_menuPos.to(float(m_menuRow));
             m_menuPos.update(dt, 14.f);
             m_menuScroll.to(float(rsClamp(m_menuRow - PAUSE_VISIBLE_ROWS / 2,
-                                          0, RS_PAUSE_ITEM_COUNT -
+                                          0, PAUSE_ROW_COUNT -
                                                  PAUSE_VISIBLE_ROWS)));
             m_menuScroll.update(dt, 14.f);
             if (m_settingsOpen) {
@@ -1530,8 +1612,12 @@ void GameSession::drawFrame(App& app) {
     }
     r.setTexFilter(m_nearestFilter ? gfx::TexFilter::Nearest
                                    : gfx::TexFilter::Linear);
-    r.spriteColumns(m_frameTex, 0, 0, f.width, f.height,
-                    dx, dy, dw, dh, rsHex(0xFFFFFF));
+    const gfx::ScreenFx::Settings effects = screenFx();
+    if (!effects.any() ||
+        !m_screenFx.draw(r, m_frameTex, f.width, f.height, f.sequence, dx, dy,
+                         dw, dh, m_nearestFilter, effects))
+        r.spriteColumns(m_frameTex, 0, 0, f.width, f.height,
+                        dx, dy, dw, dh, rsHex(0xFFFFFF));
     if (m_scaleMode == ScaleMode::Border && m_borderTex.valid()) {
         r.setTexFilter(gfx::TexFilter::Nearest);
         const int n = int(m_borderTiles.size());
@@ -1559,6 +1645,11 @@ void GameSession::drawMenu(App& app) {
     const auto& fonts = app.fonts();
     const float k = ui::easeOutCubic(m_menuFade.t);
     const u32 a = u32(k * 255.f);
+
+    if (m_screenOpen) {              /* undimmed: the picture is the preview */
+        drawScreenPanel(app, a);
+        return;
+    }
 
     /* One dim over the frozen frame, then the shell's own chrome: the pause
      * menu is part of RetroShell, not a separate overlay style. */
@@ -1588,8 +1679,9 @@ void GameSession::drawMenu(App& app) {
     const float listH = L::ROW_H * float(VISIBLE);
     const float scroll = m_menuScroll.v;
     r.setScissor(int(px), int(listY), int(pw), int(listH));
-    for (int i = 0; i < RS_PAUSE_ITEM_COUNT; i++) {
-        const float rowY = ui::snap(listY + (float(i) - scroll) * L::ROW_H);
+    for (int row = 0; row < PAUSE_ROW_COUNT; row++) {
+        const int i = PAUSE_ROWS[row];
+        const float rowY = ui::snap(listY + (float(row) - scroll) * L::ROW_H);
         if (rowY + L::ROW_H <= listY || rowY >= listY + listH) continue;
         char value[48] = "";
         bool adjustable = false;
@@ -1607,30 +1699,42 @@ void GameSession::drawMenu(App& app) {
             std::snprintf(value, sizeof value, "%s",
                           m_nearestFilter ? "Sharp" : "Smooth");
             adjustable = true;
+        } else if (i == PAUSE_SCREEN_EFFECTS) {
+            const gfx::ScreenFx::Settings s = screenFx();
+            const int shown = s.effect ? fx::EFFECT
+                            : s.color ? fx::COLOR : fx::GHOSTING;
+            std::snprintf(value, sizeof value, "%s",
+                          shown == fx::GHOSTING && s.ghosting
+                              ? fx::SETTINGS[shown].label
+                              : fx::SETTINGS[shown]
+                                    .values[m_fxValue[shown]].label);
         }
         ui::RowStyle style;
-        style.focused = i == m_menuRow;
+        style.focused = row == m_menuRow;
         style.adjustable = adjustable;
         style.disabled = i == RS_PAUSE_LOAD_STATE &&
                          (!m_slots[m_slot].exists || !slotFromThisCore(m_slot));
         ui::menuRow(app, px + 3.f, rowY, pw - 6.f, L::ROW_H,
-                    rs_pause_menu_label(RSPauseMenuItem(i)),
+                    i == PAUSE_SCREEN_EFFECTS
+                        ? "Screen Effects"
+                        : rs_pause_menu_label(RSPauseMenuItem(i)),
                     value[0] ? value : nullptr, style, a);
     }
     r.resetScissor();
 
     /* Slot preview beside the panel, in the same surface. */
-    if ((m_menuRow == RS_PAUSE_SAVE_STATE ||
-         m_menuRow == RS_PAUSE_LOAD_STATE) &&
+    if ((PAUSE_ROWS[m_menuRow] == RS_PAUSE_SAVE_STATE ||
+         PAUSE_ROWS[m_menuRow] == RS_PAUSE_LOAD_STATE) &&
         m_slots[m_slot].exists) {
         if (m_thumbSlot != m_slot) {
-            static u16 thumb[save::THUMB_W * save::THUMB_H];
-            if (save::loadThumb(m_game, m_slot, thumb)) {
+            /* From the heap: held for good, it would shrink the core arena. */
+            std::vector<u16> thumb(save::THUMB_W * save::THUMB_H);
+            if (save::loadThumb(m_game, m_slot, thumb.data())) {
                 if (!m_thumbTex.valid())
                     gfx::Renderer::createTexture(m_thumbTex, save::THUMB_W,
                                                  save::THUMB_H, GU_PSM_5650,
                                                  nullptr, /*dynamic=*/true);
-                gfx::Renderer::updateTexture(m_thumbTex, thumb,
+                gfx::Renderer::updateTexture(m_thumbTex, thumb.data(),
                                              save::THUMB_W * 2);
                 m_thumbSlot = m_slot;
             }
@@ -1658,6 +1762,39 @@ void GameSession::drawMenu(App& app) {
         {ui::prim::Button::Circle, "Resume"},
     };
     app.drawHintBar(hints, 3, /*solid=*/true);
+}
+
+/* Low and to the left, so most of the picture stays in view. */
+void GameSession::drawScreenPanel(App& app, u32 a) {
+    namespace L = ui::layout;
+    using ui::fade;
+    auto& r = app.renderer();
+    const auto& pal = app.pal();
+    const auto& fonts = app.fonts();
+    constexpr float HEAD = 22.f, HELP = 36.f, PW = 232.f;
+    constexpr float PH = HEAD + L::ROW_H * float(fx::SETTING_COUNT) + HELP;
+    const float px = L::MARGIN, py = L::CONTENT_BOTTOM - PH;
+    ui::panel(app, px, py, PW, PH, a);
+    ui::label(app, px + 10.f, fonts.tiny.centerY(py + 9.f, 6.f),
+              "SCREEN EFFECTS", fade(pal.textMuted, a));
+    for (int i = 0; i < fx::SETTING_COUNT; i++) {
+        const fx::Setting& s = fx::SETTINGS[i];
+        ui::RowStyle style;
+        style.focused = i == m_screenRow;
+        style.adjustable = true;
+        style.disabled = i == fx::STRENGTH && !m_fxValue[fx::EFFECT];
+        ui::menuRow(app, px + 3.f, py + HEAD + float(i) * L::ROW_H, PW - 6.f,
+                    L::ROW_H, s.label, s.values[m_fxValue[i]].label, style, a);
+    }
+    ui::drawWrapped(fonts.small, r, px + 10.f,
+                    fonts.small.centerY(py + PH - HELP + 6.f, 7.f), PW - 20.f,
+                    14.f, 2, fx::helpFor(m_screenRow, m_fxValue[m_screenRow]),
+                    fade(pal.textSecondary, a));
+    const App::Hint hints[] = {
+        {ui::prim::Button::DpadLeftRight, "Change"},
+        {ui::prim::Button::Circle, "Back"},
+    };
+    app.drawHintBar(hints, 2, /*solid=*/true);
 }
 
 /* "Save to Slot N?" over the pause menu. */
@@ -1767,10 +1904,11 @@ void GameSession::drawSettings(App& app, u32 a) {
     char scopeHelp[160];
     std::snprintf(scopeHelp, sizeof scopeHelp,
                   m_scopeGame
-                      ? "This game keeps its own settings, aspect ratio and "
-                        "filter. Switch back to follow %s's."
-                      : "Changes here, and the pause menu's aspect ratio and "
-                        "filter, apply to every game on %s.",
+                      ? "This game keeps its own settings, including the "
+                        "pause menu's picture options. Switch back to follow "
+                        "%s's."
+                      : "Changes here, and to the pause menu's picture "
+                        "options, apply to every game on %s.",
                   m_coreLabel.c_str());
     ui::drawWrapped(fonts.small, r, PX + PW + 14.f,
                     fonts.small.centerY(py + 4.f, 7.f), L::RIGHT - PX - PW - 14.f,

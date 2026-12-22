@@ -141,7 +141,13 @@ void Renderer::beginFrame(u32 clearColor) {
     m_frameStart = sceKernelGetSystemTimeLow();
     m_waitUs += m_frameStart - waitStart;
     sceGuStart(GU_DIRECT, s_list);
+    resetState();
+    sceGuClearColor(clearColor);
+    sceGuClear(GU_COLOR_BUFFER_BIT);
+}
 
+void Renderer::resetState() {
+    sceGuDrawBufferList(GU_PSM_5650, m_drawBuffer, vram::FB_STRIDE);
     /* sceGuClear respects the active scissor rectangle. A clip left behind
      * by any previous UI path therefore clears only part of the next back
      * buffer, leaving old focus outlines, FPS glyphs and icons behind as
@@ -154,8 +160,6 @@ void Renderer::beginFrame(u32 clearColor) {
     sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
     sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGBA);
     sceGuTexWrap(GU_CLAMP, GU_CLAMP);
-    sceGuClearColor(clearColor);
-    sceGuClear(GU_COLOR_BUFFER_BIT);
     m_bound = nullptr;
     m_texturing = false;
     sceGuDisable(GU_TEXTURE_2D);

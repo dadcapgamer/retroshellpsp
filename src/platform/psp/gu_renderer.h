@@ -3,7 +3,7 @@
  * 480x272, 16-bit (5650) double-buffered output, vblank-synced. Pure 2D:
  * no depth buffer, painter's order, GU_TRANSFORM_2D vertices (screen-space
  * coordinates, texel UVs). Frontend code draws through this interface only;
- * no sceGu* calls exist outside this file.
+ * no sceGu* calls exist outside this file and gu_screen_fx.cpp.
  */
 #pragma once
 
@@ -75,6 +75,9 @@ public:
 
     void setScissor(int x, int y, int w, int h);
     void resetScissor();
+    /* Baseline drawing state: the screen as target, no clip, normal blending,
+     * nothing bound. For code that drives the GE itself (gu_screen_fx). */
+    void resetState();
 
     /* --- solid geometry ------------------------------------------------ */
     void rect(float x, float y, float w, float h, u32 c);

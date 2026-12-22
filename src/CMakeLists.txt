@@ -8,6 +8,7 @@ add_custom_target(rs_build_stamp ALL
 add_executable(retrosuite
   main.cpp
   platform/psp/gu_renderer.cpp
+  platform/psp/gu_screen_fx.cpp
   platform/psp/osk.cpp
   platform/psp/vram.cpp
   platform/psp/input_pad.cpp
@@ -48,7 +49,8 @@ add_executable(retrosuite
 
 # Cold, non-per-frame UI and setup code is built for size: every byte of the
 # module comes out of the PSP-1000's core arena, and the startup arena has a
-# 17,000 KB release gate. The renderer, fonts, the home scene and the
+# 17,000 KB release gate. The screen effects qualify too: the GE does the work
+# and the CPU only queues a few dozen draws. The renderer, fonts, the home scene and the
 # emulation loop stay at -O2.
 set_source_files_properties(
   frontend/scenes/settings_scene.cpp
@@ -56,6 +58,7 @@ set_source_files_properties(
   frontend/ui/state_panel.cpp
   frontend/core_package_installer.cpp
   frontend/native_emulator_launcher.cpp
+  platform/psp/gu_screen_fx.cpp
   PROPERTIES COMPILE_OPTIONS "-Os")
 
 target_include_directories(retrosuite PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

@@ -20,6 +20,8 @@
 #include "frontend/scenes/scene.h"
 #include "frontend/ui/anim.h"
 #include "platform/psp/gu_renderer.h"
+#include "platform/psp/gu_screen_fx.h"
+#include "platform/psp/screen_fx_math.h"
 #include "platform/psp/input_pad.h"
 #include "runtime/frame_probe.h"
 #include "runtime/save_manager.h"
@@ -53,6 +55,10 @@ private:
     void updateSettings(App& app);
     void drawSettings(App& app, u32 alpha);
     void drawConfirm(App& app, u32 alpha);
+    /* Screen Effects: a panel inside the pause menu, over the live picture. */
+    void updateScreenPanel(App& app);
+    void drawScreenPanel(App& app, u32 alpha);
+    gfx::ScreenFx::Settings screenFx() const;
     void updateConfirm(App& app);
     void applyLiveOption(const coreopt::Option& o, int value);
     bool restartPending() const;
@@ -110,6 +116,11 @@ private:
     ScaleMode m_scaleMode = ScaleMode::Fit;
     bool m_nearestFilter = false;
     bool m_videoOptionsDirty = false;
+    int  m_fxValue[fx::SETTING_COUNT] = {};   /* choice per fx::SETTINGS */
+    u32  m_fxDirty = 0;            /* bit per setting not yet saved */
+    gfx::ScreenFx m_screenFx;
+    bool m_screenOpen = false;
+    int  m_screenRow = 0;
 
     gfx::Texture m_frameTex;
     gfx::Texture m_borderTex;
@@ -122,7 +133,7 @@ private:
     struct BorderTile { s16 x, y, w, h; };
     std::vector<BorderTile> m_borderTiles;
 
-    int m_menuRow = RS_PAUSE_RESUME;
+    int m_menuRow = 0;             /* index into PAUSE_ROWS */
     int m_slot = 0;
     ui::Smooth m_menuPos;
     ui::Smooth m_menuScroll;
