@@ -107,7 +107,29 @@ void Renderer::shutdown() {
     sceGuTerm();
 }
 
+void Renderer::swapNow() {
+    m_drawBuffer = sceGuSwapBuffers();
+    m_swapVcount = sceDisplayGetVcount();
+}
+
+void Renderer::pollPresent() {
+    /* Only 0 means the GE has finished the whole list. */
+    if (!m_presentPending || sceGuSync(0, 1) != 0) return;
+    m_presentPending = false;
+    swapNow();
+}
+
+void Renderer::finishPresent() {
+    if (!m_presentPending) return;
+    const u32 start = sceKernelGetSystemTimeLow();
+    sceGuSync(0, 0);
+    m_waitUs += sceKernelGetSystemTimeLow() - start;
+    m_presentPending = false;
+    swapNow();
+}
+
 void Renderer::beginFrame(u32 clearColor) {
+    finishPresent();   /* the display list and back buffer are reused below */
     /* The previous frame's swap is queued for the next vblank, and until
      * that vblank the buffer we are about to draw into is still on screen.
      * Wait only if no vblank has happened since the swap: a normal 60 Hz
@@ -119,7 +141,13 @@ void Renderer::beginFrame(u32 clearColor) {
     m_frameStart = sceKernelGetSystemTimeLow();
     m_waitUs += m_frameStart - waitStart;
     sceGuStart(GU_DIRECT, s_list);
+    resetState();
+    sceGuClearColor(clearColor);
+    sceGuClear(GU_COLOR_BUFFER_BIT);
+}
 
+void Renderer::resetState() {
+    sceGuDrawBufferList(GU_PSM_5650, m_drawBuffer, vram::FB_STRIDE);
     /* sceGuClear respects the active scissor rectangle. A clip left behind
      * by any previous UI path therefore clears only part of the next back
      * buffer, leaving old focus outlines, FPS glyphs and icons behind as
@@ -132,8 +160,6 @@ void Renderer::beginFrame(u32 clearColor) {
     sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
     sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGBA);
     sceGuTexWrap(GU_CLAMP, GU_CLAMP);
-    sceGuClearColor(clearColor);
-    sceGuClear(GU_COLOR_BUFFER_BIT);
     m_bound = nullptr;
     m_texturing = false;
     sceGuDisable(GU_TEXTURE_2D);
@@ -142,8 +168,12 @@ void Renderer::beginFrame(u32 clearColor) {
 void Renderer::endFrame(void (*beforeSwap)(void*), void* ctx) {
     sceKernelDcacheWritebackAll();  /* vertices written this frame */
     sceGuFinish();
+    /* A system dialog or a screenshot needs the finished frame now. */
+    const bool defer = m_deferNext && !beforeSwap && !m_capturePath[0] &&
+                       m_displayOn;
+    m_deferNext = false;
     const u32 syncStart = sceKernelGetSystemTimeLow();
-    sceGuSync(0, 0);
+    if (!defer) sceGuSync(0, 0);
 
     const u32 busyEnd = sceKernelGetSystemTimeLow();
     m_waitUs += busyEnd - syncStart;
@@ -157,12 +187,15 @@ void Renderer::endFrame(void (*beforeSwap)(void*), void* ctx) {
     }
     m_lastFrameStart = m_frameStart;
 
+    if (defer) {
+        m_presentPending = true;
+        return;
+    }
     if (beforeSwap) beforeSwap(ctx);
 
     /* Queued for the next vblank; beginFrame waits for it only when the
      * next frame would otherwise start drawing before it. */
-    m_drawBuffer = sceGuSwapBuffers();
-    m_swapVcount = sceDisplayGetVcount();
+    swapNow();
     /* Capture the buffer after it becomes the displayed frame. Reading the
      * pre-swap draw pointer is unreliable in PPSSPP and produced stale,
      * identical screenshots even while valid core frames were presented. */
@@ -361,6 +394,22 @@ void Renderer::sprite(const Texture& t, float sx, float sy, float sw, float sh,
     v[0] = {sx, sy, tint, dx, dy, 0.f};
     v[1] = {sx + sw, sy + sh, tint, dx + dw, dy + dh, 0.f};
     sceGuDrawArray(GU_SPRITES, VTYPE_T, 2, nullptr, v);
+}
+
+void Renderer::spriteColumns(const Texture& t, float sx, float sy, float sw,
+                             float sh, float dx, float dy, float dw, float dh,
+                             u32 tint) {
+    constexpr float COLUMN = 32.f;   /* screen pixels */
+    if (dw <= 0.f || dh <= 0.f) return;
+    const int n = int((dw + COLUMN - 1.f) / COLUMN);
+    VertT* v = beginSprites(t, n);
+    for (int i = 0; i < n; i++) {
+        const float x0 = float(i) * COLUMN;
+        const float x1 = i == n - 1 ? dw : x0 + COLUMN;
+        v[i * 2 + 0] = {sx + sw * x0 / dw, sy, tint, dx + x0, dy, 0.f};
+        v[i * 2 + 1] = {sx + sw * x1 / dw, sy + sh, tint, dx + x1, dy + dh, 0.f};
+    }
+    endSprites(v, n);
 }
 
 VertT* Renderer::beginSprites(const Texture& t, int spriteCount) {

@@ -57,6 +57,9 @@ target_compile_definitions(rs_core_gpsp PRIVATE
   PSP
   MIPS_HAS_R2_INSTS
   SMALL_TRANSLATION_CACHE
+  # Bring translated RAM blocks back when self-patching code returns to a
+  # version seen before, instead of translating it again (ROM-hack mixers).
+  RS_GPSP_RAM_REUSE
   ROM_BUFFER_SIZE=8
   HAVE_DYNAREC
   MIPS_ARCH

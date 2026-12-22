@@ -228,6 +228,10 @@ u32 function_cc update_gba(int remaining_cycles)
           gbc_update_count = 0;
           oam_update_count = 0;
           flush_ram_count = 0;
+          {
+            extern u32 gba_frames_run;
+            gba_frames_run++;
+          }
 
           // Force audio generation. Need to flush samples for this frame.
           render_gbc_sound();

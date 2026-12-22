@@ -135,7 +135,8 @@ before. Standard ARK category installs at
 The pause menu is still rendered by the standalone emulator because RetroShell
 is no longer resident. Every patched adapter must present the shared order:
 Resume, Save State, Load State, Reset, Aspect Ratio, Filter, Screenshot,
-Emulator Settings, Exit. `Emulator Settings` is the sole entry into the
+Emulator Settings, Exit. (Games RetroShell draws itself also have Screen
+Effects, after Filter; adapters do not need it.) `Emulator Settings` is the sole entry into the
 emulator's original configuration UI. The adapter maps the other rows directly
 to native functions. A visual RetroShell skin can be implemented inside each
 adapter without changing the process or memory model. Chain-loading RetroShell

@@ -8,6 +8,12 @@ The interface is set in IBM Plex Mono, Copyright © 2017 IBM Corp., licensed
 under the SIL Open Font License 1.1. The complete license is stored at
 `assets/fonts/OFL-IBMPlexMono.txt`.
 
+## Screen effects
+
+The screen effects, color options and LCD ghosting are adapted from
+[EmuStation](https://github.com/dadcapgamer/EmuStation) 0.9.4 (MIT). Its LCD3x
+effect derives from Gigaherz's public-domain LCD3x shader.
+
 ## Handheld overlay artwork
 
 The GB, GBC, and GBA overlay PNGs under `assets/overlays/`, along with the

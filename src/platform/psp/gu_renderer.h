@@ -3,7 +3,7 @@
  * 480x272, 16-bit (5650) double-buffered output, vblank-synced. Pure 2D:
  * no depth buffer, painter's order, GU_TRANSFORM_2D vertices (screen-space
  * coordinates, texel UVs). Frontend code draws through this interface only;
- * no sceGu* calls exist outside this file.
+ * no sceGu* calls exist outside this file and gu_screen_fx.cpp.
  */
 #pragma once
 
@@ -53,6 +53,15 @@ public:
      * frame is drawn and before the swap: a system utility (the on-screen
      * keyboard) draws itself over the frame there. */
     void endFrame(void (*beforeSwap)(void*) = nullptr, void* ctx = nullptr);
+    /* Let the CPU go on while the GPU draws the frame the next endFrame()
+     * finishes: that endFrame returns at once and the swap happens in a
+     * later pollPresent()/finishPresent(). One-shot. Until then nothing may
+     * write to or free a texture that frame samples. */
+    void deferNextPresent() { m_deferNext = true; }
+    /* Swap a deferred frame if the GPU is done with it; never blocks. */
+    void pollPresent();
+    /* Wait for a deferred frame and swap it. */
+    void finishPresent();
     /* Microseconds spent waiting on vblank and the GPU since the last call
      * (performance diagnostics). */
     u32  takeWaitUs() { const u32 w = m_waitUs; m_waitUs = 0; return w; }
@@ -66,6 +75,9 @@ public:
 
     void setScissor(int x, int y, int w, int h);
     void resetScissor();
+    /* Baseline drawing state: the screen as target, no clip, normal blending,
+     * nothing bound. For code that drives the GE itself (gu_screen_fx). */
+    void resetState();
 
     /* --- solid geometry ------------------------------------------------ */
     void rect(float x, float y, float w, float h, u32 c);
@@ -82,6 +94,11 @@ public:
     void sprite(const Texture& t,
                 float sx, float sy, float sw, float sh,
                 float dx, float dy, float dw, float dh, u32 tint);
+    /* `sprite` in narrow columns. The GE samples a wide sprite row by row,
+     * which defeats its small texture cache; columns keep it hot. */
+    void spriteColumns(const Texture& t,
+                       float sx, float sy, float sw, float sh,
+                       float dx, float dy, float dw, float dh, u32 tint);
     /* Batched path (text): one allocation + one draw for many quads. */
     VertT* beginSprites(const Texture& t, int spriteCount);
     void   endSprites(VertT* verts, int spriteCount);
@@ -112,6 +129,7 @@ private:
     void bind(const Texture* t);
     void flushStateFor(bool textured);
     void captureNow();
+    void swapNow();
 
     const Texture* m_bound   = nullptr;
     bool  m_texturing        = false;
@@ -127,6 +145,8 @@ private:
     u32   m_frameStart       = 0;
     u32   m_swapVcount       = 0xFFFFFFFFu;  /* vblank count at the last swap */
     u32   m_waitUs           = 0;            /* vblank + GPU sync waits */
+    bool  m_deferNext        = false;
+    bool  m_presentPending   = false;        /* drawn, not swapped yet */
     char  m_capturePath[128] = {};
 };
 

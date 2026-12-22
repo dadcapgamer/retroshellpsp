@@ -2528,6 +2528,308 @@ inline static ramtag_type* get_ram_tag(u16 tagval) {
   return &tbl[tgidx >> 1];  /* Since LSB is always 1 and thus unused */
 }
 
+static void drop_translation_cache_ram(void);
+
+/* RetroShell: reuse of translated RAM blocks.
+ *
+ * Code that patches itself every few hundred instructions (the sound mixers
+ * in many ROM hacks) usually alternates between a few versions of the same
+ * routine. Upstream drops every RAM translation whenever tagged code is
+ * written and translates it all again. Here such a flush only forgets which
+ * blocks are current: the code stays, together with a copy of the GBA code
+ * it was made from. A later lookup may bring a block back only if
+ *   - its GBA code is byte for byte what it was, and
+ *   - the same holds for every RAM block it jumps to directly, and so on.
+ * Bringing it back restores the same tags a translation would have written,
+ * so later writes to that code are detected exactly as before.
+ *
+ * Anything else a translation depends on (cheat hook, idle loop, savestates,
+ * reset) goes through flush_dynarec_caches/init_dynarec_caches, which drop
+ * the kept blocks as well. */
+u32 ram_blocks_translated = 0;
+u32 ram_blocks_reused = 0;
+u32 ram_full_resets = 0;
+
+#ifdef RS_GPSP_RAM_REUSE
+
+#define KEPT_MAX          1024          /* index 0 means "not kept" */
+#define KEPT_SRC_BYTES    (48 * 1024)
+#define KEPT_LINKS_MAX    2048
+#define KEPT_HASH_SIZE    256
+#define KEPT_MAX_TRIES    8             /* versions tried per lookup */
+#define KEPT_HEADER_SIZE  8             /* index, stored before the prologue */
+/* Room one lookup may need: a tag entry per kept block, plus slack. */
+#define KEPT_MIN_ROOM     (KEPT_MAX * sizeof(ramtag_type) + 4096)
+#define KEPT_FLUSH_ROOM   (64 * 1024)
+
+enum { KEPT_BUILDING, KEPT_READY, KEPT_UNUSABLE };
+
+typedef struct
+{
+  u32 key;            /* pc | thumb */
+  u32 code_offset;    /* of the block entry, in ram_translation_cache */
+  u32 epoch;          /* flush epoch in which the block is current */
+  u32 src_offset;     /* copy of its GBA code */
+  u16 src_bytes;
+  u16 first_link;
+  u16 next;           /* next version with the same hash */
+  u8  num_links;
+  u8  state;
+} kept_block_type;
+
+static kept_block_type kept_blocks[KEPT_MAX];
+static u16 kept_hash[KEPT_HASH_SIZE];
+static u16 kept_links[KEPT_LINKS_MAX];
+static u16 kept_work[KEPT_MAX];
+static u8  kept_src[KEPT_SRC_BYTES] __attribute__((aligned(4)));
+static u32 kept_count = 1, kept_src_used = 0, kept_links_used = 0;
+static u32 kept_epoch = 1;
+static bool kept_full = false;
+static u32 kept_current = 0;            /* block about to be translated */
+
+#define kept_hash_of(key) ((((key) >> 1) ^ ((key) >> 9)) & (KEPT_HASH_SIZE - 1))
+#define is_ram_pc(pc)     ((((pc) >> 24) == 2) || (((pc) >> 24) == 3))
+
+static void kept_reset(void)
+{
+  memset(kept_hash, 0, sizeof(kept_hash));
+  kept_count = 1;
+  kept_src_used = 0;
+  kept_links_used = 0;
+  kept_full = false;
+  kept_epoch++;
+}
+
+static u32 kept_room(void)
+{
+  u8 *tags = (u8*)get_ram_tag(ram_block_tag);
+  return tags > ram_translation_ptr ? (u32)(tags - ram_translation_ptr) : 0;
+}
+
+/* Start a block whose code will follow at ram_translation_ptr. */
+static void kept_begin(u32 key)
+{
+  u32 index = 0;
+  if (kept_count < KEPT_MAX) {
+    kept_block_type *b;
+    index = kept_count++;
+    b = &kept_blocks[index];
+    b->key = key;
+    b->epoch = kept_epoch;
+    b->src_bytes = 0;
+    b->num_links = 0;
+    b->state = KEPT_BUILDING;
+    b->code_offset = (u32)(ram_translation_ptr - ram_translation_cache) +
+                     KEPT_HEADER_SIZE + block_prologue_size;
+  } else
+    kept_full = true;
+
+  *(u32*)ram_translation_ptr = index;
+  ram_translation_ptr += KEPT_HEADER_SIZE;
+  kept_current = index;
+}
+
+static void kept_set_unusable(u32 index)
+{
+  kept_blocks[index].state = KEPT_UNUSABLE;
+}
+
+/* Remember the code that was just scanned. */
+static void kept_set_source(u32 index, u32 start_pc, u32 end_pc)
+{
+  kept_block_type *b = &kept_blocks[index];
+  u32 bytes = end_pc - start_pc;
+  u8 *page = memory_map_read[start_pc >> 15];
+
+  if (!index)
+    return;
+  if (!page || !bytes || (start_pc >> 15) != ((end_pc - 1) >> 15)) {
+    kept_set_unusable(index);
+    return;
+  }
+  if (kept_src_used + bytes > KEPT_SRC_BYTES) {
+    kept_full = true;
+    kept_set_unusable(index);
+    return;
+  }
+  memcpy(&kept_src[kept_src_used], page + (start_pc & 0x7FFF), bytes);
+  b->src_offset = kept_src_used;
+  b->src_bytes = bytes;
+  kept_src_used += (bytes + 3) & ~3U;
+}
+
+static void kept_reserve_links(u32 index, u32 count)
+{
+  kept_block_type *b = &kept_blocks[index];
+  if (!index)
+    return;
+  if (kept_links_used + count > KEPT_LINKS_MAX) {
+    kept_full = true;
+    kept_set_unusable(index);
+    return;
+  }
+  b->first_link = kept_links_used;
+  kept_links_used += count;
+}
+
+/* The block jumps straight to `target`, the translation of `target_pc`. */
+static void kept_add_link(u32 index, u32 target_pc, const u8 *target)
+{
+  kept_block_type *b = &kept_blocks[index];
+  u32 link;
+  if (!index || b->state == KEPT_UNUSABLE)
+    return;
+  if (!is_ram_pc(target_pc) || target == (u8*)(~0)) {
+    kept_set_unusable(index);
+    return;
+  }
+  link = *(const u32*)(target - block_prologue_size - KEPT_HEADER_SIZE);
+  if (!link) {
+    kept_set_unusable(index);
+    return;
+  }
+  kept_links[b->first_link + b->num_links++] = link;
+}
+
+static void kept_finish(u32 index)
+{
+  kept_block_type *b = &kept_blocks[index];
+  u16 *head;
+  if (!index || b->state == KEPT_UNUSABLE)
+    return;
+  b->state = KEPT_READY;
+  head = &kept_hash[kept_hash_of(b->key)];
+  b->next = *head;
+  *head = index;
+}
+
+/* Add a block to the work list unless it is current already. */
+static bool kept_check(u32 index, u32 *count)
+{
+  kept_block_type *b = &kept_blocks[index];
+  u32 pc = b->key & ~1U;
+  u8 *page;
+
+  if (b->epoch == kept_epoch)
+    return true;
+  if (b->state != KEPT_READY)
+    return false;
+  page = memory_map_read[pc >> 15];
+  if (!page || memcmp(page + (pc & 0x7FFF), &kept_src[b->src_offset], b->src_bytes))
+    return false;
+  b->epoch = kept_epoch;
+  kept_work[(*count)++] = index;
+  return true;
+}
+
+/* Tag a block's code just like scan_block and update_pc_limits do. */
+static void kept_restore_tags(const kept_block_type *b)
+{
+  u32 pc = b->key & ~1U;
+  u32 thumb = b->key & 1;
+  u32 last_pc = pc + b->src_bytes - (thumb ? 2 : 4);
+  u8 *tags = memory_map_read[pc >> 15] + (pc & 0x7FFF) +
+             ((pc < 0x03000000) ? 0x40000 : -0x8000);
+  u16 *tagp = (u16*)tags;
+  ramtag_type *entry;
+  u32 i;
+
+  if (!VALID_TAG(*tagp)) {
+    if (thumb) {
+      allocate_tag_thumb(tagp);
+    } else {
+      allocate_tag_arm(tagp);
+    }
+    entry = get_ram_tag(*tagp);
+    entry->offset_arm = 0;
+    entry->offset_thumb = 0;
+  } else
+    entry = get_ram_tag(*tagp);
+
+  if (thumb) {
+    if (!entry->offset_thumb)
+      entry->offset_thumb = b->code_offset;
+    for (i = 0; i < b->src_bytes / 2; i++)
+      if (!tagp[i])
+        tagp[i] = CODE_TAG_BLOCK16;
+  } else {
+    u32 *tagw = (u32*)tags;
+    if (!entry->offset_arm)
+      entry->offset_arm = b->code_offset;
+    for (i = 0; i < b->src_bytes / 4; i++)
+      if (!tagw[i])
+        tagw[i] = CODE_TAG_BLOCK32;
+  }
+
+  if (pc >= 0x3000000) {
+    iwram_code_min = MIN(pc & 0x7FFF, iwram_code_min);
+    iwram_code_max = MAX(last_pc & 0x7FFF, iwram_code_max);
+  } else {
+    ewram_code_min = MIN(pc & 0x3FFFF, ewram_code_min);
+    ewram_code_max = MAX(last_pc & 0x3FFFF, ewram_code_max);
+  }
+}
+
+/* Find a kept translation that is still right for the code now in RAM. */
+static u8 *kept_find(u32 key)
+{
+  u16 *link = &kept_hash[kept_hash_of(key)];
+  u32 tries = 0;
+
+  while (*link && tries < KEPT_MAX_TRIES) {
+    u32 index = *link;
+    kept_block_type *b = &kept_blocks[index];
+    if (b->key == key) {
+      u32 count = 0, i, j;
+      bool usable = kept_check(index, &count);
+      tries++;
+      for (i = 0; usable && i < count; i++) {
+        const kept_block_type *w = &kept_blocks[kept_work[i]];
+        for (j = 0; usable && j < w->num_links; j++)
+          usable = kept_check(kept_links[w->first_link + j], &count);
+      }
+      if (usable) {
+        u16 *head = &kept_hash[kept_hash_of(key)];
+        for (i = 0; i < count; i++)
+          kept_restore_tags(&kept_blocks[kept_work[i]]);
+        ram_blocks_reused += count;
+        /* Most recently used first. */
+        *link = b->next;
+        b->next = *head;
+        *head = index;
+        return &ram_translation_cache[b->code_offset];
+      }
+      for (i = 0; i < count; i++)
+        kept_blocks[kept_work[i]].epoch = 0;
+    }
+    link = &b->next;
+  }
+  return NULL;
+}
+
+#define kept_try_reuse(key)                                                   \
+  if (kept_room() < KEPT_MIN_ROOM) {                                          \
+    drop_translation_cache_ram();                                             \
+    return NULL;                                                              \
+  } else {                                                                    \
+    u8 *kept = kept_find(key);                                                \
+    if (kept)                                                                 \
+      return kept;                                                            \
+    kept_begin(key);                                                          \
+  }
+
+#else
+
+#define kept_try_reuse(key)
+#define kept_reset()
+#define kept_set_source(index, start_pc, end_pc)
+#define kept_reserve_links(index, count)
+#define kept_add_link(index, target_pc, target)
+#define kept_finish(index)
+#define kept_current 0
+
+#endif
+
 // This function will return a pointer to a translated block of code. If it
 // doesn't exist it will translate it, if it does it will pass it back.
 
@@ -2573,7 +2875,10 @@ u8 function_cc *block_lookup_translate_##type(u32 pc)                         \
                                                                               \
       if (!trentry->offset_##type) {                                          \
         bool result;                                                          \
-        u8 *blkptr = ram_translation_ptr + block_prologue_size;               \
+        u8 *blkptr;                                                           \
+        kept_try_reuse(pc | thumb);                                           \
+        ram_blocks_translated++;                                              \
+        blkptr = ram_translation_ptr + block_prologue_size;                   \
         trentry->offset_##type = blkptr - ram_translation_cache;              \
         result = translate_block_##type(pc, true);                            \
                                                                               \
@@ -2910,6 +3215,19 @@ block_exit_type block_exits[MAX_EXITS];
 
 #define smc_write_arm_no()                                                    \
 
+/* RetroShell (from EmuStation): in RAM, a block ends after a store-multiple. Code that patches
+   itself (hack sound mixers do, with several stm in a row) then writes ahead
+   of the translated code instead of over it, so it costs one cache flush per
+   call instead of one per stm. */
+#define ram_block_end_arm_yes()                                               \
+  ((opcode & 0x0E100000) == 0x08000000)                                       \
+
+#define ram_block_end_thumb_yes()                                             \
+  ((opcode & 0xF800) == 0xC000)                                               \
+
+#define ram_block_end_arm_no()   0
+#define ram_block_end_thumb_no() 0
+
 #define smc_write_thumb_no()                                                  \
 
 #define scan_block(type, smc_write_op)                                        \
@@ -2981,7 +3299,8 @@ block_exit_type block_exits[MAX_EXITS];
     block_data[block_data_position].update_cycles = 0;                        \
     block_data_position++;                                                    \
     if((block_data_position == MAX_BLOCK_SIZE) ||                             \
-     (block_end_pc == 0x3007FF0) || (block_end_pc == 0x203FFFF0))             \
+     (block_end_pc == 0x3007FF0) || (block_end_pc == 0x203FFFF0) ||           \
+     ram_block_end_##type##_##smc_write_op())                                 \
     {                                                                         \
       break;                                                                  \
     }                                                                         \
@@ -3030,6 +3349,7 @@ bool translate_block_arm(u32 pc, bool ram_region)
   s32 i;
   u32 flag_status;
   block_exit_type external_block_exits[MAX_EXITS];
+  u32 kept = ram_region ? kept_current : 0;
   generate_block_extra_vars_arm();
   arm_fix_pc();
 
@@ -3057,6 +3377,7 @@ bool translate_block_arm(u32 pc, bool ram_region)
   if(ram_region)
   {
     scan_block(arm, yes);
+    kept_set_source(kept, block_start_pc, block_end_pc);
   }
   else
   {
@@ -3103,7 +3424,7 @@ bool translate_block_arm(u32 pc, bool ram_region)
 
     if(translation_ptr > translation_cache_limit) {
       if (ram_region)
-        flush_translation_cache_ram();
+        drop_translation_cache_ram();
       else
         flush_translation_cache_rom();
       return false;
@@ -3153,7 +3474,10 @@ bool translate_block_arm(u32 pc, bool ram_region)
   }
 
   if (ram_region)
+  {
     ram_translation_ptr = translation_ptr;
+    kept_reserve_links(kept, external_block_exit_position);
+  }
   else
     rom_translation_ptr = translation_ptr;
 
@@ -3166,9 +3490,13 @@ bool translate_block_arm(u32 pc, bool ram_region)
       translation_target = block_lookup_translate_arm(branch_target);
     if (!translation_target)
       return false;
+    if (branch_target != 0x00000008)
+      kept_add_link(kept, branch_target, translation_target);
     generate_branch_patch_unconditional(
       external_block_exits[i].branch_source, translation_target);
   }
+  kept_finish(kept);
+  (void)kept;
   return true;
 }
 
@@ -3194,6 +3522,7 @@ bool translate_block_thumb(u32 pc, bool ram_region)
   s32 i;
   u32 flag_status;
   block_exit_type external_block_exits[MAX_EXITS];
+  u32 kept = ram_region ? kept_current : 0;
   generate_block_extra_vars_thumb();
   thumb_fix_pc();
 
@@ -3220,6 +3549,7 @@ bool translate_block_thumb(u32 pc, bool ram_region)
   if(ram_region)
   {
     scan_block(thumb, yes);
+    kept_set_source(kept, block_start_pc, block_end_pc);
   }
   else
   {
@@ -3265,7 +3595,7 @@ bool translate_block_thumb(u32 pc, bool ram_region)
     if(translation_ptr > translation_cache_limit)
     {
       if (ram_region)
-        flush_translation_cache_ram();
+        drop_translation_cache_ram();
       else
         flush_translation_cache_rom();
       return false;
@@ -3310,7 +3640,10 @@ bool translate_block_thumb(u32 pc, bool ram_region)
   }
 
   if (ram_region)
+  {
     ram_translation_ptr = translation_ptr;
+    kept_reserve_links(kept, external_block_exit_position);
+  }
   else
     rom_translation_ptr = translation_ptr;
 
@@ -3323,9 +3656,13 @@ bool translate_block_thumb(u32 pc, bool ram_region)
       translation_target = block_lookup_translate_thumb(branch_target);
     if (!translation_target)
       return false;
+    if (branch_target != 0x00000008)
+      kept_add_link(kept, branch_target, translation_target);
     generate_branch_patch_unconditional(
       external_block_exits[i].branch_source, translation_target);
   }
+  kept_finish(kept);
+  (void)kept;
   return true;
 }
 
@@ -3339,17 +3676,14 @@ void init_bios_hooks(void)
   rom_cache_watermark = (u32)(rom_translation_ptr - rom_translation_cache);
 }
 
-void flush_translation_cache_ram(void)
+/* RetroShell: session totals for the unload report (flush_ram_count is
+   reset every frame by upstream). */
+u32 ram_cache_flushes = 0;
+u32 gba_frames_run = 0;
+
+/* Forget which RAM blocks are current (all code tags). */
+static void clear_ram_code_tags(void)
 {
-  /* Flushes RAM caches avoiding doing too much work (ie. wiping unused memory) */
-  flush_ram_count++;
-  /*printf("ram flush %d (pc %x), %x to %x, %x to %x\n",
-   flush_ram_count, reg[REG_PC], iwram_code_min, iwram_code_max,
-   ewram_code_min, ewram_code_max);*/
-
-  last_ram_translation_ptr = ram_translation_cache;
-  ram_translation_ptr = ram_translation_cache;
-
   // Proceed to clean the SMC area if needed
   // (also try to memset as little as possible for performance)
   if (iwram_code_max) {
@@ -3377,6 +3711,33 @@ void flush_translation_cache_ram(void)
   ram_block_tag = INITIAL_TOP_TAG;
 }
 
+/* Drop every RAM translation. */
+static void drop_translation_cache_ram(void)
+{
+  flush_ram_count++;
+  ram_cache_flushes++;
+  ram_full_resets++;
+  last_ram_translation_ptr = ram_translation_cache;
+  ram_translation_ptr = ram_translation_cache;
+  clear_ram_code_tags();
+  kept_reset();
+}
+
+/* Translated RAM code was written to. */
+void flush_translation_cache_ram(void)
+{
+#ifdef RS_GPSP_RAM_REUSE
+  if (!kept_full && kept_room() >= KEPT_FLUSH_ROOM) {
+    flush_ram_count++;
+    ram_cache_flushes++;
+    clear_ram_code_tags();
+    kept_epoch++;
+    return;
+  }
+#endif
+  drop_translation_cache_ram();
+}
+
 /* Diagnostic: each of these throws away every translated ROM block above the
  * watermark and clears the branch hash, forcing a full re-JIT. Vanilla games
  * rarely trigger it; a large ROM hack whose hot code exceeds the cache can
@@ -3400,6 +3761,8 @@ void init_dynarec_caches(void)
   memset(rom_branch_hash, 0, sizeof(rom_branch_hash));
 
   ram_translation_ptr = last_ram_translation_ptr = &ram_translation_cache[0];
+  ram_block_tag = INITIAL_TOP_TAG;
+  kept_reset();
   memset(iwram, 0, 0x8000);
   memset(&ewram[0x40000], 0, 0x40000);
 
@@ -3417,6 +3780,6 @@ void flush_dynarec_caches(void)
   ewram_code_max = 0x40000;
   iwram_code_min = 0;
   iwram_code_max = 0x8000;
-  flush_translation_cache_ram();
+  drop_translation_cache_ram();
 }
 

@@ -64,7 +64,8 @@ constexpr Step GAME_SCRIPT[] = {
     {1230, PSP_CTRL_DOWN,     nullptr},
     {1232, 0,                 "pause_fast_scroll"},
     {1234, PSP_CTRL_DOWN,     nullptr},         /* Emulator Settings */
-    {1238, PSP_CTRL_DOWN,     nullptr},         /* Exit */
+    {1238, PSP_CTRL_DOWN,     nullptr},
+    {1242, PSP_CTRL_DOWN,     nullptr},         /* Exit */
     {1247, PSP_CTRL_CROSS,    nullptr},
     {1290, 0,                 "returned_home"},
     {1298, PSP_CTRL_CIRCLE,   nullptr},         /* Library → Systems */
@@ -111,7 +112,8 @@ constexpr Step GAME_SCRIPT[] = {
     {1938, PSP_CTRL_RIGHT,    nullptr},         /* Filter -> Sharp (saved) */
     {1940, PSP_CTRL_DOWN,     nullptr},
     {1944, PSP_CTRL_DOWN,     nullptr},
-    {1948, PSP_CTRL_CROSS,    nullptr},         /* Emulator Settings */
+    {1946, PSP_CTRL_DOWN,     nullptr},         /* past Screen Effects */
+    {1950, PSP_CTRL_CROSS,    nullptr},         /* Emulator Settings */
     {1968, 0,                 "emu_settings"},
     {1971, PSP_CTRL_DOWN,     nullptr},         /* past "Save for" */
     {1974, PSP_CTRL_RIGHT,    nullptr},         /* Frame skip -> 1 */
@@ -155,6 +157,121 @@ constexpr Step GAME_SCRIPT[] = {
     {2708, PSP_CTRL_CROSS,    nullptr},
     {2726, 0,                 "emulator_chosen"},
 };
+#if defined(RS_AUTOPILOT_FX)
+/* Screen Effects walk: launches the target system's game, captures every
+ * effect and color in the panel, then plays with combinations of them. */
+constexpr Step FX_WALK[] = {
+    {229, PSP_CTRL_CROSS, nullptr},
+    {280, PSP_CTRL_CROSS, nullptr},
+    {1014, 0, "fx_off"},
+    {1022, PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER | PSP_CTRL_SELECT, nullptr},
+    {1038, PSP_CTRL_DOWN, nullptr},
+    {1042, PSP_CTRL_DOWN, nullptr},
+    {1046, PSP_CTRL_DOWN, nullptr},
+    {1050, PSP_CTRL_DOWN, nullptr},
+    {1054, PSP_CTRL_DOWN, nullptr},
+    {1058, PSP_CTRL_DOWN, nullptr},
+    {1076, 0, "fx_menu"},
+    {1084, PSP_CTRL_CROSS, nullptr},
+    {1102, 0, "fx_panel"},
+    {1110, PSP_CTRL_RIGHT, nullptr},
+    {1128, 0, "fx_scanlines"},
+    {1136, PSP_CTRL_RIGHT, nullptr},
+    {1154, 0, "fx_lcd"},
+    {1162, PSP_CTRL_RIGHT, nullptr},
+    {1180, 0, "fx_lcd3x"},
+    {1188, PSP_CTRL_RIGHT, nullptr},
+    {1206, 0, "fx_crt"},
+    {1214, PSP_CTRL_RIGHT, nullptr},
+    {1232, 0, "fx_crt_curved"},
+    {1240, PSP_CTRL_DOWN, nullptr},
+    {1244, PSP_CTRL_RIGHT, nullptr},
+    {1262, 0, "fx_crt_curved_strong"},
+    {1270, PSP_CTRL_RIGHT, nullptr},
+    {1274, PSP_CTRL_RIGHT, nullptr},
+    {1278, PSP_CTRL_UP, nullptr},
+    {1282, PSP_CTRL_RIGHT, nullptr},
+    {1286, PSP_CTRL_DOWN, nullptr},
+    {1290, PSP_CTRL_DOWN, nullptr},
+    {1294, PSP_CTRL_RIGHT, nullptr},
+    {1312, 0, "fx_color_gba"},
+    {1320, PSP_CTRL_RIGHT, nullptr},
+    {1338, 0, "fx_color_dmg"},
+    {1346, PSP_CTRL_RIGHT, nullptr},
+    {1364, 0, "fx_color_pocket"},
+    {1372, PSP_CTRL_RIGHT, nullptr},
+    {1390, 0, "fx_color_light"},
+    {1398, PSP_CTRL_RIGHT, nullptr},
+    {1416, 0, "fx_color_red"},
+    {1424, PSP_CTRL_RIGHT, nullptr},
+    {1442, 0, "fx_color_sepia"},
+    {1450, PSP_CTRL_RIGHT, nullptr},
+    {1468, 0, "fx_color_grey"},
+    {1476, PSP_CTRL_RIGHT, nullptr},
+    {1480, PSP_CTRL_RIGHT, nullptr},
+    {1484, PSP_CTRL_DOWN, nullptr},
+    {1488, PSP_CTRL_RIGHT, nullptr},
+    {1492, PSP_CTRL_RIGHT, nullptr},
+    {1496, PSP_CTRL_UP, nullptr},
+    {1500, PSP_CTRL_UP, nullptr},
+    {1504, PSP_CTRL_UP, nullptr},
+    {1508, PSP_CTRL_RIGHT, nullptr},
+    {1512, PSP_CTRL_RIGHT, nullptr},
+    {1516, PSP_CTRL_RIGHT, nullptr},
+    {1520, PSP_CTRL_CIRCLE, nullptr},
+    {1532, PSP_CTRL_CIRCLE, nullptr},
+    {1626, 0, "fx_play_all"},
+    {1664, 0, "fx_play_all_b"},
+    {1672, PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER | PSP_CTRL_SELECT, nullptr},
+    {1688, PSP_CTRL_DOWN, nullptr},
+    {1692, PSP_CTRL_DOWN, nullptr},
+    {1696, PSP_CTRL_DOWN, nullptr},
+    {1700, PSP_CTRL_DOWN, nullptr},
+    {1704, PSP_CTRL_DOWN, nullptr},
+    {1708, PSP_CTRL_RIGHT, nullptr},
+    {1712, PSP_CTRL_DOWN, nullptr},
+    {1716, PSP_CTRL_CROSS, nullptr},
+    {1720, PSP_CTRL_RIGHT, nullptr},
+    {1724, PSP_CTRL_RIGHT, nullptr},
+    {1728, PSP_CTRL_CIRCLE, nullptr},
+    {1740, PSP_CTRL_CIRCLE, nullptr},
+    {1834, 0, "fx_play_tv"},
+    {1842, PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER | PSP_CTRL_SELECT, nullptr},
+    {1858, PSP_CTRL_DOWN, nullptr},
+    {1862, PSP_CTRL_DOWN, nullptr},
+    {1866, PSP_CTRL_DOWN, nullptr},
+    {1870, PSP_CTRL_DOWN, nullptr},
+    {1874, PSP_CTRL_DOWN, nullptr},
+    {1878, PSP_CTRL_DOWN, nullptr},
+    {1882, PSP_CTRL_CROSS, nullptr},
+    {1886, PSP_CTRL_RIGHT, nullptr},
+    {1890, PSP_CTRL_DOWN, nullptr},
+    {1894, PSP_CTRL_DOWN, nullptr},
+    {1898, PSP_CTRL_LEFT, nullptr},
+    {1902, PSP_CTRL_CIRCLE, nullptr},
+    {1914, PSP_CTRL_CIRCLE, nullptr},
+    {1938, 0, "fx_ghost_0"},
+    {1949, 0, "fx_ghost_1"},
+    {1960, 0, "fx_ghost_2"},
+    {1971, 0, "fx_ghost_3"},
+    {1982, 0, "fx_ghost_4"},
+    {1993, 0, "fx_ghost_5"},
+    {2004, 0, "fx_ghost_6"},
+    {2015, 0, "fx_ghost_7"},
+    {2032, PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER | PSP_CTRL_SELECT, nullptr},
+    {2048, PSP_CTRL_DOWN, nullptr},
+    {2052, PSP_CTRL_DOWN, nullptr},
+    {2056, PSP_CTRL_DOWN, nullptr},
+    {2060, PSP_CTRL_DOWN, nullptr},
+    {2064, PSP_CTRL_DOWN, nullptr},
+    {2068, PSP_CTRL_DOWN, nullptr},
+    {2072, PSP_CTRL_DOWN, nullptr},
+    {2076, PSP_CTRL_DOWN, nullptr},
+    {2080, PSP_CTRL_DOWN, nullptr},
+    {2084, PSP_CTRL_CROSS, nullptr},
+    {2148, 0, "fx_home"},
+};
+#endif
 #if defined(RS_AUTOPILOT_TOUR)
 /* UI tour: walks every Home layer with a pre-seeded library so each redesign
  * screen can be captured without launching a core. Gaps leave room for the
@@ -364,6 +481,9 @@ constexpr Step TOUR[] = {
 };
 constexpr const Step* SCRIPT = TOUR;
 constexpr int STEPS = int(sizeof(TOUR) / sizeof(TOUR[0]));
+#elif defined(RS_AUTOPILOT_FX)
+constexpr const Step* SCRIPT = FX_WALK;
+constexpr int STEPS = int(sizeof(FX_WALK) / sizeof(FX_WALK[0]));
 #else
 constexpr const Step* SCRIPT = GAME_SCRIPT;
 constexpr int STEPS = int(sizeof(GAME_SCRIPT) / sizeof(GAME_SCRIPT[0]));
