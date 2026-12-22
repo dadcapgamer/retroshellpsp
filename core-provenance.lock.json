@@ -101,7 +101,7 @@
         "-fno-strict-overflow",
         "-fno-strict-aliasing"
       ],
-      "expectedArtifactSha256": "e7f085b283a0d5490d07861f7b771d4a11afe87f500e166a85e26c6fd9d28b34"
+      "expectedArtifactSha256": "265dfbf4ccb18593fe974a75fe9efb958e528e02486b3dc6cfa6673ff1b52e81"
     },
     {
       "name": "mgba",

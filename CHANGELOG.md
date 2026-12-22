@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## v1.0.0-beta.9
+
+Full-speed ROM hacks on gpSP, plus screen effects, colors and LCD ghosting.
 
 - **Screen effects, color and LCD ghosting.** Brought over from EmuStation
   0.9.4. Pause menu > Screen Effects offers Scanlines, LCD grid, LCD3x,
