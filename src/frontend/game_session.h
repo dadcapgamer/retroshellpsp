@@ -9,6 +9,10 @@
  *
  * The in-game menu (L+R+SELECT) pauses emulation and offers save states
  * with thumbnails, reset, screenshot and exit.
+ *
+ * Fast forward and rewind (speed_controls.h) are toggled by hotkeys while
+ * the game runs. Both mute the game's sound; rewind steps back through
+ * snapshots taken every few frames into spare arena memory.
  */
 #pragma once
 
@@ -18,12 +22,14 @@
 #include "core_api/rs_pause_menu.h"
 #include "frontend/database/game_index.h"
 #include "frontend/scenes/scene.h"
+#include "frontend/speed_controls.h"
 #include "frontend/ui/anim.h"
 #include "platform/psp/gu_renderer.h"
 #include "platform/psp/gu_screen_fx.h"
 #include "platform/psp/screen_fx_math.h"
 #include "platform/psp/input_pad.h"
 #include "runtime/frame_probe.h"
+#include "runtime/rewind_buffer.h"
 #include "runtime/save_manager.h"
 
 namespace rs {
@@ -46,6 +52,17 @@ private:
     void teardown(App& app, bool restoreFrontend);
     void exitToHome(App& app);
     void updateRunning(App& app, float dt);
+    /* Fast forward and rewind. */
+    void startSpeedMode(App& app, speed::Mode mode);
+    void stopSpeedMode(bool primeSound);
+    void updateFastForward(App& app, float dt);
+    void updateRewind(App& app, float dt);
+    void logSpeedPerf(App& app);
+    void setupRewind();
+    void reserveRewindForGpsp();
+    void captureRewind();
+    void tickSram(float dt);
+    void drawSpeedBadge(App& app);
     void queuePeriodicSram();
     void finishPeriodicSram();
     static int sramWriter(void* arg);
@@ -97,7 +114,9 @@ private:
     int  m_frameSkip = 0;          /* fixed skip N; 0 = Auto */
     int  m_skipPhase = 0;          /* frames skipped since the last drawn */
     u32  m_audioExtra = 0;         /* frames added to the audio watermarks */
-    u32  mapButtons(const input::Pad& pad) const;
+    u32  mapButtons(u32 held) const;
+    /* The pad as the game sees it: hotkeys and swallowed buttons removed. */
+    u32  gameInput(const input::Pad& pad) const;
     bool injectFailure(const char* stage) const;
     launch::Action failureAction(App& app) const;
 
@@ -179,6 +198,31 @@ private:
     int   m_perfRenderedSampleCount = 0;
     int   m_perfSkippedSampleCount = 0;
     FrameProbe m_videoProbe;
+
+    /* Fast forward / rewind. */
+    speed::Mode m_speedMode = speed::Mode::Normal;
+    /* Buttons kept from the game until released: the X that stopped a
+     * speed mode, or a hotkey's buttons. */
+    u32   m_swallowButtons = 0;
+    rewind::Buffer m_rewind;
+    const char* m_rewindUnavailable = nullptr;  /* why, for a toast */
+    void* m_rewindReserve = nullptr;  /* set aside before core init (gpSP) */
+    u32   m_rewindReserveBytes = 0;
+    u32   m_rewindStateSize = 0;     /* the core's exact state size */
+    int   m_rewindInterval = 0;      /* emulated frames between snapshots */
+    int   m_rewindCountdown = 0;
+    float m_rewindStepSeconds = 0.f; /* wall time per rewind step */
+    float m_rewindTimer = 0.f;
+    bool  m_rewindFirstStep = false;
+    bool  m_rewindAtStart = false;   /* oldest snapshot reached */
+    u32   m_perfRewindUs = 0;        /* snapshot cost in the perf window */
+    int   m_perfRewindCaptures = 0;
+    /* Speed-mode presentation: screens drawn and distinct core frames shown
+     * in the perf window, to prove fast forward and rewind stay visible. */
+    int   m_perfSpeedDraws = 0;
+    int   m_perfSpeedNewFrames = 0;
+    u32   m_perfSpeedLastSeq = 0;
+    int   m_perfRewindSteps = 0;
 
     char m_error[160] = {};    /* sized to relay CoreManager::error() */
 };

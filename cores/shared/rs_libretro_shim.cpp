@@ -37,6 +37,7 @@ namespace {
 const RSHostAPI* g_host;
 uint32_t g_buttons;
 bool g_videoEnabled = true;
+bool g_audioEnabled = true;
 
 /* Converted, PSP-native copy of the core's latest frame. Native-video cores
  * already render in the GE's channel ordering, so their ordinary frames are
@@ -349,7 +350,8 @@ bool environment(unsigned cmd, void* data) {
             /* Audio always runs. The frontend may suppress video on a
              * recovery frame so a 30 Hz PSP presentation can carry 60 Hz
              * game logic without irregular automatic frameskip bursts. */
-            *static_cast<int*>(data) = (g_videoEnabled ? 1 : 0) | 2;
+            *static_cast<int*>(data) =
+                (g_videoEnabled ? 1 : 0) | (g_audioEnabled ? 2 : 0);
             return true;
         case RETRO_ENVIRONMENT_GET_LOG_INTERFACE:
             static_cast<retro_log_callback*>(data)->log = logPrintf;
@@ -801,8 +803,14 @@ static void coreReset(void) {
 static void coreRunFrame(uint32_t buttons) {
     if (g_faulted) return;   /* frozen after a fault; user exits via menu */
     g_videoEnabled = (buttons & RS_RUN_SKIP_VIDEO) == 0;
-    g_buttons = buttons & ~uint32_t(RS_RUN_SKIP_VIDEO);
-    if (g_audioBufferStatus) {
+    g_audioEnabled = (buttons & RS_RUN_SKIP_AUDIO) == 0;
+    g_buttons = buttons & ~uint32_t(RS_RUN_SKIP_VIDEO | RS_RUN_SKIP_AUDIO);
+    if (g_audioBufferStatus && !g_audioEnabled) {
+        /* Audio is being discarded (fast forward, rewind): the paused
+         * output queue says nothing about pacing, so never let a core's
+         * auto frameskip read it as starvation and drop the frame. */
+        g_audioBufferStatus(true, 100u, false);
+    } else if (g_audioBufferStatus) {
         const uint32_t capacity = g_host->audio_capacity();
         const uint32_t buffered = g_host->audio_buffered();
         const unsigned occupancy =

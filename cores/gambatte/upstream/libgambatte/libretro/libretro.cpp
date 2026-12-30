@@ -2928,6 +2928,18 @@ void retro_run()
    input_poll_cb();
    update_input_state();
 
+#ifdef RS_GAMBATTE_PSP_DEFAULTS
+   /* RetroShell: fast forward and rewind discard audio. Resampling is about
+    * a third of a frame's cost, so skip it (and the upload) then; the sound
+    * hardware itself still runs inside runFor(). */
+   int av_enable = 3;
+   if (!environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &av_enable))
+      av_enable = 3;
+   const bool render_audio = (av_enable & 2) != 0;
+#else
+   const bool render_audio = true;
+#endif
+
    uint64_t expected_frames = libretro_samples_count / SOUND_SAMPLES_PER_FRAME;
    if (libretro_frames_count < expected_frames) // Detect frame dupes.
    {
@@ -2945,7 +2957,9 @@ void retro_run()
 
    while (gb.runFor(video_buf, VIDEO_PITCH, sound_buf.u32, SOUND_BUFF_SIZE, samples) == -1)
    {
-      if (use_cc_resampler)
+      if (!render_audio)
+         ;
+      else if (use_cc_resampler)
          CC_renderaudio((audio_frame_t*)sound_buf.u32, samples);
       else
       {
@@ -2969,7 +2983,9 @@ void retro_run()
 
    video_cb(video_buf, VIDEO_WIDTH, VIDEO_HEIGHT, VIDEO_PITCH * sizeof(gambatte::video_pixel_t));
 
-   if (use_cc_resampler)
+   if (!render_audio)
+      ;
+   else if (use_cc_resampler)
       CC_renderaudio((audio_frame_t*)sound_buf.u32, samples);
    else
    {
@@ -2979,7 +2995,8 @@ void retro_run()
       audio_out_buffer_read_blipper(read_avail);
    }
    libretro_samples_count += samples;
-   audio_upload_samples();
+   if (render_audio)
+      audio_upload_samples();
 
    /* Apply any 'pending' rumble effects */
    if (rumble_active)

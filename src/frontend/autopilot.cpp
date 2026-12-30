@@ -272,6 +272,58 @@ constexpr Step FX_WALK[] = {
     {2148, 0, "fx_home"},
 };
 #endif
+#if defined(RS_AUTOPILOT_SPEED)
+/* Fast forward / rewind walk: launches the target system's game, toggles
+ * both speed modes by hotkey, stops them with X, the same hotkey and the
+ * pause menu, then shows Settings -> Controls. */
+constexpr u32 SPEED_MENU =
+    PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER | PSP_CTRL_SELECT;
+constexpr Step SPEED_WALK[] = {
+    {229, PSP_CTRL_CROSS, nullptr},
+    {280, PSP_CTRL_CROSS, nullptr},
+    {900, 0, "sp_normal"},
+    {909, PSP_CTRL_RTRIGGER, nullptr},                     /* R held, */
+    {910, PSP_CTRL_SELECT | PSP_CTRL_RTRIGGER, nullptr},   /* then Select */
+    {990, 0, "sp_ff"},
+    {1100, PSP_CTRL_CROSS, nullptr},                       /* X stops */
+    {1130, 0, "sp_ff_stopped"},
+    {1299, PSP_CTRL_LTRIGGER, nullptr},                    /* L held, */
+    {1300, PSP_CTRL_SELECT | PSP_CTRL_LTRIGGER, nullptr},  /* then Select */
+    {1330, 0, "sp_rewind"},
+    {1420, 0, "sp_rewind_late"},
+    {1460, PSP_CTRL_CROSS, nullptr},
+    {1500, 0, "sp_after_rewind"},
+    {1520, PSP_CTRL_SELECT | PSP_CTRL_RTRIGGER, nullptr},
+    {1560, PSP_CTRL_SELECT | PSP_CTRL_RTRIGGER, nullptr},  /* same key stops */
+    {1600, PSP_CTRL_SELECT | PSP_CTRL_LTRIGGER, nullptr},
+    {1630, SPEED_MENU, nullptr},                           /* menu stops it */
+    {1650, 0, "sp_menu"},
+    {1660, PSP_CTRL_CROSS, nullptr},                       /* Resume */
+    {1700, SPEED_MENU, nullptr},
+    {1710, PSP_CTRL_DOWN, nullptr},
+    {1714, PSP_CTRL_DOWN, nullptr},
+    {1718, PSP_CTRL_DOWN, nullptr},
+    {1722, PSP_CTRL_DOWN, nullptr},
+    {1726, PSP_CTRL_DOWN, nullptr},
+    {1730, PSP_CTRL_DOWN, nullptr},
+    {1734, PSP_CTRL_DOWN, nullptr},
+    {1738, PSP_CTRL_DOWN, nullptr},
+    {1742, PSP_CTRL_DOWN, nullptr},                        /* Exit */
+    {1747, PSP_CTRL_CROSS, nullptr},
+    {1800, PSP_CTRL_CIRCLE, nullptr},                      /* Systems */
+    {1830, PSP_CTRL_TRIANGLE, nullptr},                    /* Settings */
+    {1850, PSP_CTRL_RTRIGGER, nullptr},
+    {1854, PSP_CTRL_RTRIGGER, nullptr},
+    {1858, PSP_CTRL_RTRIGGER, nullptr},                    /* Controls */
+    {1872, PSP_CTRL_CROSS, nullptr},
+    {1890, 0, "sp_settings_controls"},
+    {1894, PSP_CTRL_DOWN, nullptr},
+    {1898, PSP_CTRL_LEFT, nullptr},                        /* speed 4x */
+    {1912, 0, "sp_settings_speed"},
+    {1916, PSP_CTRL_RIGHT, nullptr},                       /* back to Max */
+    {1930, PSP_CTRL_START, nullptr},
+};
+#endif
 #if defined(RS_AUTOPILOT_TOUR)
 /* UI tour: walks every Home layer with a pre-seeded library so each redesign
  * screen can be captured without launching a core. Gaps leave room for the
@@ -481,6 +533,9 @@ constexpr Step TOUR[] = {
 };
 constexpr const Step* SCRIPT = TOUR;
 constexpr int STEPS = int(sizeof(TOUR) / sizeof(TOUR[0]));
+#elif defined(RS_AUTOPILOT_SPEED)
+constexpr const Step* SCRIPT = SPEED_WALK;
+constexpr int STEPS = int(sizeof(SPEED_WALK) / sizeof(SPEED_WALK[0]));
 #elif defined(RS_AUTOPILOT_FX)
 constexpr const Step* SCRIPT = FX_WALK;
 constexpr int STEPS = int(sizeof(FX_WALK) / sizeof(FX_WALK[0]));

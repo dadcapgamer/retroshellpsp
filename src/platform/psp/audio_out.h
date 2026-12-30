@@ -38,6 +38,9 @@ void clear();
  * Resume only after clear() so stale gameplay audio is never replayed. */
 void setPaused(bool paused);
 bool isPaused();
+/* Discard everything the core pushes (fast forward and rewind). Producer
+ * side only; UI sounds are mixed by the audio thread and stay audible. */
+void setMuted(bool muted);
 
 /* Ring occupancy in output frames — lets the session pace emulation. */
 u32 buffered();

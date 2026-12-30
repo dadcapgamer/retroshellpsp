@@ -39,10 +39,12 @@ public:
     void reset() {
         if (m_api) m_api->reset();
     }
-    void runFrame(u32 buttons, bool renderVideo = true) {
+    void runFrame(u32 buttons, bool renderVideo = true,
+                  bool produceAudio = true) {
         if (m_api)
             m_api->run_frame(buttons |
-                (renderVideo ? 0u : u32(RS_RUN_SKIP_VIDEO)));
+                (renderVideo ? 0u : u32(RS_RUN_SKIP_VIDEO)) |
+                (produceAudio ? 0u : u32(RS_RUN_SKIP_AUDIO)));
     }
     RSVideoFrame frame() const {
         return m_api ? m_api->get_frame() : RSVideoFrame{};

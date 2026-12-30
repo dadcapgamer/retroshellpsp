@@ -32,9 +32,13 @@ private:
         ROW_AUTOSAVE,
         ROW_RESCAN,
         ROW_UI_SOUNDS,
+        ROW_FF_KEY,
+        ROW_FF_SPEED,
+        ROW_REWIND_KEY,
         ROW_COUNT
     };
-    enum Category { CAT_APPEARANCE, CAT_SYSTEMS, CAT_PERFORMANCE, CAT_AUDIO,
+    enum Category { CAT_APPEARANCE, CAT_SYSTEMS, CAT_PERFORMANCE, CAT_CONTROLS,
+                    CAT_AUDIO,
                     CAT_LIBRARY, CAT_ABOUT, CAT_COUNT };
     /* Rows of the Systems category are SYS_ROW + db::System id. */
     static constexpr int SYS_ROW = 100;

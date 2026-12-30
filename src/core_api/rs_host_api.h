@@ -48,7 +48,12 @@ enum {
     /* Frontend-to-core run hint, never exposed as controller input. A
      * libretro adapter disables video for this emulated frame while still
      * advancing game logic and producing audio. */
-    RS_RUN_SKIP_VIDEO = 1u << 31
+    RS_RUN_SKIP_VIDEO = 1u << 31,
+    /* Frontend-to-core run hint: the frontend discards this frame's audio
+     * (fast forward and rewind are muted), so a core may skip resampling
+     * and output. Sound hardware emulation must still advance. Adapters
+     * that predate it never map this bit to a button, so it is ignored. */
+    RS_RUN_SKIP_AUDIO = 1u << 30
 };
 
 typedef struct RSHostAPI {

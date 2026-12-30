@@ -22,6 +22,7 @@ std::atomic<u32> s_read{0};  /* audio thread is the ONLY writer of s_read */
 std::atomic<bool> s_running{false};
 std::atomic<bool> s_flush{false}; /* producer asks consumer to drop the ring */
 std::atomic<bool> s_paused{true};
+bool s_muted = false;              /* producer (main thread) only */
 std::atomic<u32> s_underruns{0};
 std::atomic<u32> s_dropped{0};
 std::atomic<int> s_uiCommand{-1};
@@ -160,7 +161,7 @@ void setSourceRate(u32 srcRate) {
 }
 
 void push(const s16* stereo, u32 frames) {
-    if (!frames) return;
+    if (!frames || s_muted) return;
 
     if (s_srcRate == OUTPUT_RATE) {
         u32 write = s_write.load(std::memory_order_relaxed);
@@ -230,6 +231,7 @@ void setPaused(bool paused) {
     s_paused.store(paused, std::memory_order_release);
 }
 bool isPaused() { return s_paused.load(std::memory_order_acquire); }
+void setMuted(bool muted) { s_muted = muted; }
 
 u32 buffered() {
     return s_write.load(std::memory_order_acquire) -
