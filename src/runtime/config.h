@@ -37,6 +37,11 @@ struct Config {
     /* Home screen presentation. Classic is the pre-beta.3 card rail, kept
      * because some users prefer its denser, more console-like shelf. */
     int  homeLayout    = HOME_LAYOUT_MODERN;
+    /* In-game speed controls (frontend/speed_controls.h): the hotkey
+     * choice for each (0 = off) and the fast-forward speed choice. */
+    int  fastForwardKey   = 1;      /* R + Select */
+    int  rewindKey        = 1;      /* L + Select */
+    int  fastForwardSpeed = 3;      /* Max */
     /* Per-system default emulator: db::SystemInfo::coreId -> core name.
      * A game's own remembered core still wins, because save states are
      * core-specific. */

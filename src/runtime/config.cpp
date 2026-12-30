@@ -1,4 +1,5 @@
 #include "runtime/config.h"
+#include "frontend/speed_controls.h"
 #include "runtime/jsonfile.h"
 #include "platform/psp/fs_psp.h"
 #include "runtime/log.h"
@@ -146,6 +147,15 @@ void load() {
         cJSON_IsNumber(v) && v->valueint >= 0 &&
         v->valueint < HOME_LAYOUT_COUNT)
         s_cfg.homeLayout = v->valueint;
+    const auto readChoice = [&](const char* key, int count, int& out) {
+        if (const cJSON* v = cJSON_GetObjectItemCaseSensitive(root, key);
+            cJSON_IsNumber(v) && v->valueint >= 0 && v->valueint < count)
+            out = v->valueint;
+    };
+    readChoice("fastForwardKey", speed::FF_KEY_COUNT, s_cfg.fastForwardKey);
+    readChoice("rewindKey", speed::REWIND_KEY_COUNT, s_cfg.rewindKey);
+    readChoice("fastForwardSpeed", speed::FF_SPEED_COUNT,
+               s_cfg.fastForwardSpeed);
     cJSON_Delete(root);
 }
 
@@ -161,6 +171,9 @@ void save() {
     cJSON_AddBoolToObject(root, "autosave", s_cfg.autosave);
     cJSON_AddBoolToObject(root, "showArt", s_cfg.showArt);
     cJSON_AddNumberToObject(root, "homeLayout", s_cfg.homeLayout);
+    cJSON_AddNumberToObject(root, "fastForwardKey", s_cfg.fastForwardKey);
+    cJSON_AddNumberToObject(root, "rewindKey", s_cfg.rewindKey);
+    cJSON_AddNumberToObject(root, "fastForwardSpeed", s_cfg.fastForwardSpeed);
     cJSON* disabled = cJSON_AddArrayToObject(root, "disabledSystems");
     for (const auto& id : s_cfg.disabledSystems)
         cJSON_AddItemToArray(disabled, cJSON_CreateString(id.c_str()));

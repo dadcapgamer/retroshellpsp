@@ -112,6 +112,48 @@ constexpr s32 GBA_BIOS_BYTES = 16 * 1024;
  * forever. Never delete a user's captures automatically; refuse new ones at
  * a small, predictable ceiling and let the user archive/remove them. */
 constexpr int MAX_SCREENSHOTS = 50;
+/* Fast forward runs at most this many emulated frames per displayed one;
+ * Max also stops when a displayed frame's time budget is spent. */
+constexpr int MAX_FF_FRAMES = 12;
+/* A fast-forward batch ends once it has used this many native frame
+ * periods, so the picture keeps updating (~30 Hz) on slow cores instead of
+ * falling into ever longer catch-up batches. */
+constexpr float FF_BATCH_PERIODS = 2.f;
+/* Rewind history lives in arena memory left after the core loaded. Keep
+ * the usual core headroom free, plus room for a save-state load (file and
+ * rollback copies) and the core's own late allocations. */
+constexpr u32 REWIND_MAX_BYTES = 8u * 1024u * 1024u;
+constexpr u32 REWIND_SPARE_BYTES = 256u * 1024u;
+constexpr u32 REWIND_MAX_STATE = 2u * 1024u * 1024u;
+constexpr u32 REWIND_MAX_ENTRIES = 2048;
+/* Smallest useful history ring: a few typical differences. */
+constexpr u32 REWIND_MIN_RING = 128u * 1024u;
+/* gpSP turns all but 2 MB of the free arena into 1 MB ROM cache blocks
+ * during init, before RetroShell knows its state size, which would leave
+ * rewind nothing. For it, rewind memory is set aside before init instead:
+ *  - a ROM the cache would hold whole keeps it whole; rewind gets only the
+ *    memory past that (on a PSP-1000, ~1.4 MB beside an 8 MB game);
+ *  - a ROM that pages anyway gives up 3 MB of cache (two ~416 KB states
+ *    plus ~2.1 MB of history), so it pages a little more often.
+ * Below the minimum (two states, the index and a small ring) gpSP keeps
+ * everything and rewind is unavailable. */
+constexpr u32 GPSP_REWIND_RESERVE = 3u * 1024u * 1024u;
+constexpr u32 GPSP_REWIND_MIN = 1152u * 1024u;
+constexpr u32 GPSP_CACHE_RESERVE = 2u * 1024u * 1024u;  /* gpSP's own */
+constexpr u32 GPSP_CACHE_BLOCK = 1024u * 1024u;
+constexpr u32 GPSP_CACHE_MAX_BLOCKS = 32;
+constexpr u32 GPSP_RESERVE_SLACK = 128u * 1024u;  /* alignment, small allocs */
+/* A rewind step covers this many snapshot intervals' worth of game time
+ * per four displayed frames, so rewinding plays back at about 4x. */
+constexpr int REWIND_SPEED = 4;
+
+static_assert(speed::BTN_SELECT == PSP_CTRL_SELECT &&
+              speed::BTN_RIGHT == PSP_CTRL_RIGHT &&
+              speed::BTN_LEFT == PSP_CTRL_LEFT &&
+              speed::BTN_L == PSP_CTRL_LTRIGGER &&
+              speed::BTN_R == PSP_CTRL_RTRIGGER &&
+              speed::BTN_CROSS == PSP_CTRL_CROSS,
+              "speed_controls.h button masks follow pspctrl.h");
 
 struct BorderAsset {
     const unsigned char* bytes;
@@ -340,6 +382,8 @@ bool GameSession::startCore(App& app) {
         std::snprintf(m_error, sizeof m_error, "injected arena exhaustion");
         return false;
     }
+    if (m_coreName == "gpsp" && speed::rewindPartner(cfg::get().rewindKey))
+        reserveRewindForGpsp();
     if (injectFailure("init_failure") ||
         !m_cores.initialize(host::table())) {
         std::snprintf(m_error, sizeof m_error, "core init failed");
@@ -498,6 +542,7 @@ bool GameSession::startCore(App& app) {
     RS_LOGI("session: frame skip %s, audio buffer +%u frames",
             m_frameSkip ? "fixed" : "auto", unsigned(m_audioExtra));
     if (m_frameSkip) RS_LOGI("session: frame skip draws 1 in %d", m_frameSkip + 1);
+    setupRewind();
     RS_LOGI("session: '%s' running (%u KB arena free)", m_game.name.c_str(),
             unsigned(mem::available() / 1024));
     /* No Memory Stick writes from the logger while the game runs. */
@@ -528,6 +573,7 @@ launch::Action GameSession::failureAction(App& app) const {
 void GameSession::systemSuspend(App& app) {
     app.renderer().finishPresent();
     m_systemSuspended = true;
+    stopSpeedMode(/*primeSound=*/false);
     audio::setPaused(true);
 
     /* Never continue emulation immediately after wake. If sleep began during
@@ -577,6 +623,11 @@ void GameSession::teardown(App& app, bool restoreFrontend) {
     log::setDeferred(false);
 
     audio::setPaused(true);
+    audio::setMuted(false);
+    m_speedMode = speed::Mode::Normal;
+    m_rewind = rewind::Buffer();   /* its memory goes with the arena */
+    m_rewindReserve = nullptr;
+    m_rewindReserveBytes = 0;
     const bool completedLaunch = m_romLoaded;
     finishPeriodicSram();
     /* Persist SRAM only if a ROM actually loaded and ran. A failed launch
@@ -650,9 +701,16 @@ void GameSession::exitToHome(App& app) {
 /* Input mapping                                                           */
 /* ---------------------------------------------------------------------- */
 
-u32 GameSession::mapButtons(const input::Pad& pad) const {
-    /* Defaults; per-game remapping arrives with the settings overlay. */
+u32 GameSession::gameInput(const input::Pad& pad) const {
+    const auto& c = cfg::get();
     const u32 held = pad.held();
+    return mapButtons(held & ~(m_swallowButtons |
+                               speed::hotkeyButtons(held, c.fastForwardKey,
+                                                    c.rewindKey)));
+}
+
+u32 GameSession::mapButtons(u32 held) const {
+    /* Defaults; per-game remapping arrives with the settings overlay. */
     u32 out = 0;
     if (held & PSP_CTRL_UP) out |= RS_BTN_UP;
     if (held & PSP_CTRL_DOWN) out |= RS_BTN_DOWN;
@@ -741,7 +799,34 @@ void GameSession::updateRunning(App& app, float dt) {
         return;
     }
 
-    u32 buttons = mapButtons(pad);
+    /* Fast forward / rewind hotkeys. */
+    m_swallowButtons &= pad.held();
+    {
+        const auto& c = cfg::get();
+        const speed::Command cmd = speed::command(
+            pad.held(), pad.pressed(), m_speedMode, c.fastForwardKey,
+            c.rewindKey);
+        if (cmd != speed::Command::None)
+            m_swallowButtons |= (pad.pressed() & PSP_CTRL_CROSS) |
+                speed::hotkeyButtons(pad.held(), c.fastForwardKey,
+                                     c.rewindKey);
+        if (cmd == speed::Command::Stop)
+            stopSpeedMode(/*primeSound=*/true);
+        else if (cmd == speed::Command::FastForward)
+            startSpeedMode(app, speed::Mode::FastForward);
+        else if (cmd == speed::Command::Rewind)
+            startSpeedMode(app, speed::Mode::Rewind);
+    }
+    if (m_speedMode == speed::Mode::FastForward) {
+        updateFastForward(app, dt);
+        return;
+    }
+    if (m_speedMode == speed::Mode::Rewind) {
+        updateRewind(app, dt);
+        return;
+    }
+
+    u32 buttons = gameInput(pad);
     host::setInputState(buttons);
 
     /* Pace normal emulation by wall clock at the core's native rate.
@@ -787,7 +872,7 @@ void GameSession::updateRunning(App& app, float dt) {
          * Re-sample immediately before each one instead of applying the
          * input captured before the entire 30-50 ms batch. */
         app.padMutable().refreshHeld();
-        buttons = mapButtons(app.pad());
+        buttons = gameInput(app.pad());
         host::setInputState(buttons);
         /* With multiple wall-due or recovery frames, skip obsolete
          * intermediate images and present the newest. This guarantees
@@ -826,6 +911,7 @@ void GameSession::updateRunning(App& app, float dt) {
             if (m_perfSkippedSampleCount < PERF_SAMPLES)
                 m_perfSkippedSamples[m_perfSkippedSampleCount++] = frameUs;
         }
+        captureRewind();
         if (m_emuAccum >= period) m_emuAccum -= period;
         else m_emuAccum = 0.f;  /* audio recovery frame ran ahead of wall */
         ran++;
@@ -918,6 +1004,14 @@ void GameSession::updateRunning(App& app, float dt) {
                     u32(m_perfSkippedFrames ? m_perfSkippedFrames : 1)),
                 unsigned(skipP95), unsigned(m_uploadedFrameSequence),
                 m_audioRecovery ? "on" : "off");
+        if (m_perfRewindCaptures)
+            RS_LOGI("perf rewind: %d snapshots avg %u us | %u entries "
+                    "%u/%u KB",
+                    m_perfRewindCaptures,
+                    unsigned(m_perfRewindUs / u32(m_perfRewindCaptures)),
+                    unsigned(m_rewind.depth()),
+                    unsigned(m_rewind.usedBytes() / 1024),
+                    unsigned(m_rewind.ringBytes() / 1024));
         /* Where the window's wall time went: emulation, waiting on vblank
          * and the GPU, and everything else (frontend work, other threads). */
         const u32 waitUs = app.renderer().takeWaitUs();
@@ -934,8 +1028,13 @@ void GameSession::updateRunning(App& app, float dt) {
         m_perfRenderedUs = m_perfSkippedUs = 0;
         m_perfRenderedFrames = m_perfSkippedFrames = 0;
         m_perfRenderedSampleCount = m_perfSkippedSampleCount = 0;
+        m_perfRewindUs = 0;
+        m_perfRewindCaptures = 0;
     }
+    tickSram(dt);
+}
 
+void GameSession::tickSram(float dt) {
     /* Periodic battery-save flush. */
     m_sramTimer += dt;
     if (m_sramTimer >= SRAM_FLUSH_SECONDS) {
@@ -952,6 +1051,7 @@ void GameSession::updateRunning(App& app, float dt) {
 
 void GameSession::openMenu(App& app) {
     (void)app;
+    stopSpeedMode(/*primeSound=*/false);
     audio::setPaused(true);
     log::setDeferred(false);   /* paused: a good moment to write the log */
     /* Keep save-state and screenshot I/O serialized with the background SRAM
@@ -986,6 +1086,7 @@ void GameSession::resetPerfWindow() {
     m_perfRenderedUs = m_perfSkippedUs = 0;
     m_perfRenderedFrames = m_perfSkippedFrames = 0;
     m_perfRenderedSampleCount = m_perfSkippedSampleCount = 0;
+    m_perfSpeedDraws = m_perfSpeedNewFrames = m_perfRewindSteps = 0;
 }
 
 void GameSession::primeAudio() {
@@ -1014,6 +1115,271 @@ void GameSession::resumeGame(bool discardAudio) {
     m_emuAccum = 0.f;
     resetPerfWindow();
     m_state = State::Running;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Fast forward and rewind                                                 */
+/* ---------------------------------------------------------------------- */
+
+void GameSession::reserveRewindForGpsp() {
+    const u32 avail = mem::available();
+    const s32 romBytes = fs::fileSize(m_game.path.c_str());
+    /* gpSP streams uncompressed ROMs only, so the file size is the ROM's. */
+    if (avail <= GPSP_CACHE_RESERVE || romBytes <= 0 ||
+        !m_game.zipEntry.empty())
+        return;
+    /* Mirror gpSP's init_gamepak_buffer: whole 1 MB blocks of what is free
+     * beyond its 2 MB, at most 32. */
+    const u32 spare = avail - GPSP_CACHE_RESERVE;
+    const u32 cacheBlocks = std::min(spare / GPSP_CACHE_BLOCK,
+                                     GPSP_CACHE_MAX_BLOCKS);
+    const u32 romBlocks =
+        (u32(romBytes) + GPSP_CACHE_BLOCK - 1u) / GPSP_CACHE_BLOCK;
+    u32 reserve = GPSP_REWIND_RESERVE;
+    if (romBlocks <= cacheBlocks) {
+        /* The whole ROM fits in the cache: keep it that way. */
+        const u32 needed = romBlocks * GPSP_CACHE_BLOCK + GPSP_RESERVE_SLACK;
+        reserve = spare > needed ? std::min(spare - needed, reserve) : 0u;
+    }
+    reserve &= ~15u;
+    if (reserve < GPSP_REWIND_MIN || avail - reserve <= GPSP_CACHE_RESERVE) {
+        RS_LOGI("rewind: no room beside gpSP's ROM cache (%u KB free, "
+                "ROM %u KB)", unsigned(avail / 1024),
+                unsigned(u32(romBytes) / 1024));
+        return;
+    }
+    m_rewindReserve = mem::alloc(reserve, 16);
+    if (!m_rewindReserve) return;
+    m_rewindReserveBytes = reserve;
+    RS_LOGI("rewind: %u KB set aside before core init; ROM %u MB, cache "
+            "%u -> %u MB", unsigned(reserve / 1024), unsigned(romBlocks),
+            unsigned(cacheBlocks),
+            unsigned(std::min((spare - reserve) / GPSP_CACHE_BLOCK,
+                              GPSP_CACHE_MAX_BLOCKS)));
+}
+
+void GameSession::setupRewind() {
+    m_rewind = rewind::Buffer();
+    m_rewindUnavailable = nullptr;
+    if (!speed::rewindPartner(cfg::get().rewindKey)) return;   /* off */
+    const u32 size = m_cores.core().stateSize();
+    if (!size || size > REWIND_MAX_STATE) {
+        m_rewindUnavailable = "Rewind isn't available with this emulator";
+        RS_LOGI("rewind: unavailable (state size %u)", unsigned(size));
+        return;
+    }
+    const u32 cap = rewind::Buffer::roundUp(size);
+    const u32 fixed = cap * 2u + rewind::Buffer::indexBytes(REWIND_MAX_ENTRIES);
+    const u32 minimum = fixed + REWIND_MIN_RING;
+    void* memory = nullptr;
+    u32 bytes = 0;
+    if (m_rewindReserve) {
+        /* Set aside before core init (gpSP); its size is fixed. */
+        memory = m_rewindReserve;
+        bytes = m_rewindReserveBytes;
+    } else {
+        const u32 keep = MIN_CORE_HEADROOM + REWIND_SPARE_BYTES + cap * 3u;
+        const u32 avail = mem::available();
+        if (avail <= keep || avail - keep < minimum) {
+            m_rewindUnavailable = "Not enough free memory for rewind";
+            RS_LOGW("rewind: unavailable (%u KB free, state %u KB)",
+                    unsigned(avail / 1024), unsigned(size / 1024));
+            return;
+        }
+        bytes = std::min(avail - keep, REWIND_MAX_BYTES) & ~15u;
+        memory = mem::alloc(bytes, 16);
+    }
+    if (!memory || !m_rewind.init(memory, bytes, size, REWIND_MAX_ENTRIES,
+                                  REWIND_MIN_RING)) {
+        m_rewind = rewind::Buffer();
+        m_rewindUnavailable = "Not enough free memory for rewind";
+        RS_LOGW("rewind: buffer setup failed (%u KB)", unsigned(bytes / 1024));
+        return;
+    }
+    /* Bigger states cost more per snapshot (a save plus a full compare),
+     * so take them less often: ~4 frames for Game Boy, ~15 for SNES/GBA. */
+    m_rewindStateSize = size;
+    m_rewindInterval = rsClamp(int((cap + 32767u) / 32768u) + 1, 3, 20);
+    m_rewindCountdown = m_rewindInterval;
+    const int stepFrames =
+        std::max(1, (m_rewindInterval + REWIND_SPEED / 2) / REWIND_SPEED);
+    m_rewindStepSeconds = float(stepFrames) / float(m_cores.core().fps());
+    RS_LOGI("rewind: %u KB buffer, state %u KB, snapshot every %d frames",
+            unsigned(bytes / 1024), unsigned(size / 1024), m_rewindInterval);
+}
+
+void GameSession::captureRewind() {
+    if (!m_rewind.valid() || --m_rewindCountdown > 0) return;
+    m_rewindCountdown = m_rewindInterval;
+    const u32 start = sceKernelGetSystemTimeLow();
+    /* Exactly the core's own size: libretro serializers reject others. */
+    const int n = m_cores.core().stateSave(m_rewind.scratch(),
+                                           m_rewindStateSize);
+    if (n > 0 && u32(n) <= m_rewindStateSize) m_rewind.commit(u32(n));
+    m_perfRewindUs += sceKernelGetSystemTimeLow() - start;
+    m_perfRewindCaptures++;
+}
+
+void GameSession::startSpeedMode(App& app, speed::Mode mode) {
+    if (mode == speed::Mode::Rewind) {
+        if (!m_rewind.valid()) {
+            app.toast(m_rewindUnavailable ? m_rewindUnavailable
+                                          : "Rewind isn't available");
+            return;
+        }
+        if (!m_rewind.hasCurrent()) {
+            app.toast("Nothing to rewind yet");
+            return;
+        }
+        m_rewindFirstStep = true;
+        m_rewindAtStart = false;
+        m_rewindTimer = 0.f;   /* the first step is immediate */
+    }
+    if (m_speedMode == speed::Mode::Normal) {
+        /* Silence the game: drop what it pushes and what is queued. */
+        audio::setMuted(true);
+        audio::setPaused(true);
+        audio::clear();
+    }
+    RS_LOGI("speed: %s", mode == speed::Mode::Rewind ? "rewind"
+                                                     : "fast forward");
+    m_speedMode = mode;
+    m_emuAccum = 0.f;
+    m_audioRecovery = false;
+    resetPerfWindow();
+}
+
+void GameSession::stopSpeedMode(bool primeSound) {
+    if (m_speedMode == speed::Mode::Normal) return;
+    RS_LOGI("speed: normal");
+    m_speedMode = speed::Mode::Normal;
+    m_rewindCountdown = m_rewindInterval;
+    audio::setMuted(false);
+    /* Back to normal play: refill the sound queue the way a resume from
+     * the menu does. The pause menu does its own audio handling. */
+    if (primeSound) resumeGame(/*discardAudio=*/true);
+}
+
+void GameSession::updateFastForward(App& app, float dt) {
+    const float period = 1.f / float(m_cores.core().fps());
+    m_emuAccum += dt;
+    int due = rsClamp(int(m_emuAccum / period), 0, MAX_WALL_CATCHUP);
+    m_emuAccum = std::max(0.f, m_emuAccum - float(due) * period);
+    if (m_emuAccum > period) m_emuAccum = period;
+    if (due > 0) {
+        const int multiplier =
+            speed::FF_SPEEDS[rsClamp(cfg::get().fastForwardSpeed, 0,
+                                     speed::FF_SPEED_COUNT - 1)].multiplier;
+        const int target = multiplier
+            ? std::min(due * multiplier, MAX_FF_FRAMES) : MAX_FF_FRAMES;
+        const u32 budgetUs = u32(period * 1e6f * FF_BATCH_PERIODS);
+        const u32 batchStart = sceKernelGetSystemTimeLow();
+        u32 lastUs = 0;
+        for (int ran = 0;; ran++) {
+            /* Present only the batch's last frame: the target count, or
+             * whichever frame would otherwise overrun the batch budget. */
+            const u32 elapsed = sceKernelGetSystemTimeLow() - batchStart;
+            const bool render = ran + 1 >= target ||
+                (ran >= 1 && elapsed + lastUs > budgetUs);
+            app.padMutable().refreshHeld();
+            const u32 buttons = gameInput(app.pad());
+            host::setInputState(buttons);
+            if (render) app.renderer().finishPresent();
+            else app.renderer().pollPresent();
+            const u32 frameStart = sceKernelGetSystemTimeLow();
+            m_cores.core().runFrame(buttons, render, /*produceAudio=*/false);
+            lastUs = sceKernelGetSystemTimeLow() - frameStart;
+            m_perfEmuUs += lastUs;
+            m_perfFrames++;
+            captureRewind();
+            if (render) break;
+        }
+        if (m_coreName == "gpsp") app.renderer().deferNextPresent();
+    }
+
+    logSpeedPerf(app);
+    tickSram(dt);
+}
+
+void GameSession::updateRewind(App& app, float dt) {
+    logSpeedPerf(app);
+    m_rewindTimer -= dt;
+    if (m_rewindTimer > 0.f || m_rewindAtStart) return;
+    m_rewindTimer = std::max(0.f, m_rewindTimer + m_rewindStepSeconds);
+    if (!m_rewind.stepBack(m_rewindFirstStep)) {
+        m_rewindAtStart = true;   /* hold on the oldest snapshot */
+        return;
+    }
+    m_rewindFirstStep = false;
+    m_perfRewindSteps++;
+    /* The GPU may still be sampling the core's frame (gpSP draws straight
+     * into it); wait before the state load rewrites it. */
+    app.renderer().finishPresent();
+    if (!m_cores.core().stateLoad(m_rewind.current(),
+                                  m_rewind.currentSize())) {
+        RS_LOGW("rewind: core rejected a %u-byte snapshot",
+                unsigned(m_rewind.currentSize()));
+        m_rewind.clear();
+        app.toast("Rewind failed");
+        stopSpeedMode(/*primeSound=*/true);
+        return;
+    }
+    /* Run one frame to put the restored moment on screen. */
+    host::setInputState(0);
+    m_cores.core().runFrame(0, /*renderVideo=*/true, /*produceAudio=*/false);
+    if (m_coreName == "gpsp") app.renderer().deferNextPresent();
+}
+
+void GameSession::logSpeedPerf(App& app) {
+    (void)app;
+    const u32 nowUs = sceKernelGetSystemTimeLow();
+    if (!m_perfWindowStartUs) m_perfWindowStartUs = nowUs;
+    const u32 wallUs = nowUs - m_perfWindowStartUs;
+    if (wallUs < 1000000u) return;
+    if (m_speedMode == speed::Mode::FastForward) {
+        const u32 fps = u32((u64(m_perfFrames) * 1000000u + wallUs / 2u) /
+                            wallUs);
+        RS_LOGI("perf: fast forward %u emu fps (%u%% speed) | avg %u us | "
+                "drawn %d, new frames %d",
+                unsigned(fps),
+                unsigned(double(fps) * 100.0 / m_cores.core().fps() + 0.5),
+                unsigned(m_perfEmuUs /
+                         u32(m_perfFrames > 0 ? m_perfFrames : 1)),
+                m_perfSpeedDraws, m_perfSpeedNewFrames);
+    } else {
+        RS_LOGI("perf: rewind %d steps%s | drawn %d, new frames %d | "
+                "%u entries",
+                m_perfRewindSteps, m_rewindAtStart ? " (at oldest)" : "",
+                m_perfSpeedDraws, m_perfSpeedNewFrames, unsigned(m_rewind.depth()));
+    }
+    resetPerfWindow();
+    m_perfWindowStartUs = nowUs;
+    m_perfRewindUs = 0;
+    m_perfRewindCaptures = 0;
+}
+
+void GameSession::drawSpeedBadge(App& app) {
+    auto& r = app.renderer();
+    const auto& font = app.fonts().small;
+    char label[40];
+    if (m_speedMode == speed::Mode::Rewind) {
+        std::snprintf(label, sizeof label, "%s",
+                      m_rewindAtStart ? "<< REWIND  (oldest)" : "<< REWIND");
+    } else {
+        const int i = rsClamp(cfg::get().fastForwardSpeed, 0,
+                              speed::FF_SPEED_COUNT - 1);
+        std::snprintf(label, sizeof label, ">> %s", speed::FF_SPEEDS[i].label);
+    }
+    constexpr const char* HINT = "X stop";
+    const float pad = 6.f, gap = 8.f, h = 16.f, y = 6.f;
+    const float labelW = font.measure(label);
+    const float hintW = font.measure(HINT);
+    const float w = pad + labelW + gap + hintW + pad;
+    const float x = RS_SCREEN_W - 6.f - w;
+    r.rect(x, y, w, h, rsWithAlpha(rsHex(0x000000), 170));
+    font.draw(r, x + pad, font.centerY(y, h), label, rsHex(0xFFFFFF));
+    font.draw(r, x + pad + labelW + gap, font.centerY(y, h), HINT,
+              rsWithAlpha(rsHex(0xFFFFFF), 150));
 }
 
 void GameSession::makeThumb(u16* out) const {
@@ -1403,6 +1769,7 @@ void GameSession::updateMenu(App& app) {
                 app.toast(save::loadState(m_game, core, m_slot)
                               ? "State loaded"
                               : "Load failed");
+                m_rewind.clear();
                 resumeGame(/*discardAudio=*/true);
             } else {
                 app.toast("Empty slot");
@@ -1410,6 +1777,7 @@ void GameSession::updateMenu(App& app) {
             break;
         case RS_PAUSE_RESET:
             core.reset();
+            m_rewind.clear();
             resumeGame(/*discardAudio=*/true);
             app.toast("Reset");
             break;
@@ -2027,6 +2395,13 @@ void GameSession::draw(App& app) {
     /* Letterbox background stays pure black for the game frame. */
     r.rect(0, 0, RS_SCREEN_W, RS_SCREEN_H, rsHex(0x000000));
     drawFrame(app);
+    if (m_state == State::Running && m_speedMode != speed::Mode::Normal) {
+        const u32 seq = m_cores.core().frame().sequence;
+        m_perfSpeedDraws++;
+        if (seq != m_perfSpeedLastSeq) m_perfSpeedNewFrames++;
+        m_perfSpeedLastSeq = seq;
+        drawSpeedBadge(app);
+    }
     if (m_state == State::Menu) drawMenu(app);
 }
 

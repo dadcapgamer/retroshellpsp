@@ -9,6 +9,7 @@
 #include "frontend/ui/icons.h"
 #include "frontend/core_registry.h"
 #include "frontend/database/systems.h"
+#include "frontend/speed_controls.h"
 #include "platform/psp/power.h"
 #include "runtime/config.h"
 
@@ -26,7 +27,7 @@ using ui::fade;
 const char* ROW_LABELS[] = {
     "Theme", "Accent color", "Time format", "Artwork", "Menu CPU clock",
     "In-game CPU clock", "Show FPS", "Recurring saves", "Rescan library",
-    "UI sounds",
+    "UI sounds", "Fast forward", "Fast forward speed", "Rewind",
 };
 struct CategoryDef {
     const char* label;
@@ -40,6 +41,9 @@ const char* rowDescription(int row) {
     switch (row) {
         case 7:   /* ROW_AUTOSAVE */
             return "Writes in-game saves every 10 s while you play";
+        case 10:  /* ROW_FF_KEY */
+        case 12:  /* ROW_REWIND_KEY */
+            return "Press again or X to stop; sound is muted";
         default:
             return nullptr;
     }
@@ -50,6 +54,7 @@ const CategoryDef CATS[] = {
     {"Appearance", "APPEARANCE", ui::Icon::Gear, {0, 1, 2, 3, -1}},
     {"Systems", "SYSTEMS", ui::Icon::Gamepad, {-1, -1, -1, -1, -1}},
     {"Performance", "PERFORMANCE", ui::Icon::Gauge, {4, 5, 6, 7, -1}},
+    {"Controls", "CONTROLS", ui::Icon::Play, {10, 11, 12, -1, -1}},
     {"Audio", "AUDIO", ui::Icon::Speaker, {9, -1, -1, -1, -1}},
     {"Library", "LIBRARY", ui::Icon::Library, {8, -1, -1, -1, -1}},
     {"About", "ABOUT", ui::Icon::Info, {-1, -1, -1, -1, -1}},
@@ -198,6 +203,21 @@ void SettingsScene::adjust(App& app, int row, int dir) {
             c.autosave = !c.autosave;
             cfg::save();
             break;
+        case ROW_FF_KEY:
+            c.fastForwardKey = (c.fastForwardKey + dir + speed::FF_KEY_COUNT) %
+                               speed::FF_KEY_COUNT;
+            cfg::save();
+            break;
+        case ROW_FF_SPEED:
+            c.fastForwardSpeed = rsClamp(c.fastForwardSpeed + dir, 0,
+                                         speed::FF_SPEED_COUNT - 1);
+            cfg::save();
+            break;
+        case ROW_REWIND_KEY:
+            c.rewindKey = (c.rewindKey + dir + speed::REWIND_KEY_COUNT) %
+                          speed::REWIND_KEY_COUNT;
+            cfg::save();
+            break;
         default:
             break;
     }
@@ -239,6 +259,9 @@ const char* SettingsScene::valueText(App& app, int row, char* buf,
         case ROW_UI_SOUNDS: return c.uiSounds ? "On" : "Off";
         case ROW_SHOW_FPS:  return c.showFps ? "On" : "Off";
         case ROW_AUTOSAVE:  return c.autosave ? "On" : "Off";
+        case ROW_FF_KEY:    return speed::FF_KEYS[c.fastForwardKey].label;
+        case ROW_FF_SPEED:  return speed::FF_SPEEDS[c.fastForwardSpeed].label;
+        case ROW_REWIND_KEY: return speed::REWIND_KEYS[c.rewindKey].label;
         case ROW_RESCAN:
             return app.scanner().running() ? "Scanning..." : "Press X";
         default: return "";
@@ -287,7 +310,11 @@ void SettingsScene::update(App& app, float dt) {
 }
 
 void SettingsScene::draw(App& app) {
-    static_assert(ROW_AUTOSAVE == 7, "rowDescription() row ids");
+    static_assert(ROW_AUTOSAVE == 7 && ROW_FF_KEY == 10 &&
+                      ROW_FF_SPEED == 11 && ROW_REWIND_KEY == 12,
+                  "rowDescription() and CATS row ids");
+    static_assert(sizeof ROW_LABELS / sizeof ROW_LABELS[0] == ROW_COUNT);
+    static_assert(sizeof CATS / sizeof CATS[0] == CAT_COUNT);
     auto& r = app.renderer();
     const auto& pal = app.pal();
     const auto& fonts = app.fonts();

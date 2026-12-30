@@ -113,3 +113,19 @@ target_compile_options(screen_fx_test PRIVATE -Wall -Wextra -Werror
   -fsanitize=address,undefined -fno-omit-frame-pointer)
 target_link_options(screen_fx_test PRIVATE -fsanitize=address,undefined)
 add_test(NAME screen_fx_test COMMAND screen_fx_test)
+
+add_executable(rewind_buffer_test rewind_buffer_test.cpp)
+target_compile_features(rewind_buffer_test PRIVATE cxx_std_17)
+target_include_directories(rewind_buffer_test PRIVATE ../..)
+target_compile_options(rewind_buffer_test PRIVATE -Wall -Wextra -Werror
+  -fsanitize=address,undefined -fno-omit-frame-pointer)
+target_link_options(rewind_buffer_test PRIVATE -fsanitize=address,undefined)
+add_test(NAME rewind_buffer_test COMMAND rewind_buffer_test)
+
+add_executable(speed_controls_test speed_controls_test.cpp)
+target_compile_features(speed_controls_test PRIVATE cxx_std_17)
+target_include_directories(speed_controls_test PRIVATE ../..)
+target_compile_options(speed_controls_test PRIVATE -Wall -Wextra -Werror
+  -fsanitize=address,undefined -fno-omit-frame-pointer)
+target_link_options(speed_controls_test PRIVATE -fsanitize=address,undefined)
+add_test(NAME speed_controls_test COMMAND speed_controls_test)

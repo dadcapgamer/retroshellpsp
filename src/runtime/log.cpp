@@ -32,6 +32,11 @@ void setDeferred(bool deferred) {
 void init(bool toFile) {
     if (!toFile) return;
     sceIoMkdir(fs::ROOT, 0777);
+    /* Keep the previous run's log: relaunching after a test would
+     * otherwise wipe the evidence before it can be read. */
+    sceIoRemove("ms0:/RETROSHELL/retroshell.prev.log");
+    sceIoRename("ms0:/RETROSHELL/retroshell.log",
+                "ms0:/RETROSHELL/retroshell.prev.log");
     s_fd = sceIoOpen("ms0:/RETROSHELL/retroshell.log",
                      PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777);
 }
