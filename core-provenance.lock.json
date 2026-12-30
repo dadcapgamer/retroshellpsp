@@ -10,7 +10,7 @@
       "license": "GPL-2.0",
       "licenseFile": "cores/gambatte/upstream/COPYING",
       "retainedSource": "cores/gambatte/upstream",
-      "sourceTreeSha256": "6c8a2df97483f2b5f3aadca352849d917813e56c64dc2565280406098dc96bf1",
+      "sourceTreeSha256": "f88a97e34053c35b3decb0b77c4df270269f3d3db6c4a25e20e5e5d36c2fd3f3",
       "localPatches": [
         "cores/shared/rs_libretro_shim.cpp: select Gambatte's low-cost PSP cosine audio resampler when no per-game override exists",
         "cores/shared/rs_libretro_shim.cpp: honour SET_SYSTEM_AV_INFO/SET_GEOMETRY so a core that enlarges its output at runtime is no longer capped at its load-time geometry",
@@ -28,7 +28,7 @@
         "-DPSP",
         "-DRS_GAMBATTE_PSP_DEFAULTS"
       ],
-      "expectedArtifactSha256": "5fea4f69d8b5d493838baf120efc2478da55663c7cfcc2ac2fd6f68492b91cd7"
+      "expectedArtifactSha256": "7636c2e8785a03e248105de8a0d79d363f525f10299aeed01a43e2efaad2c905"
     },
     {
       "name": "gearboy",
@@ -56,7 +56,7 @@
         "-DPSP",
         "-ffile-prefix-map=<source>/="
       ],
-      "expectedArtifactSha256": "556042ae549661e6381d659e6ebbd9fae995a63258615c41b9c903bc64c6bf9c"
+      "expectedArtifactSha256": "fa5ea1cb09d2e9275e56477e884c0aa25d0d8828545eb2e2ab5abc564f3e2e7d"
     },
     {
       "name": "gpsp",
@@ -101,7 +101,7 @@
         "-fno-strict-overflow",
         "-fno-strict-aliasing"
       ],
-      "expectedArtifactSha256": "265dfbf4ccb18593fe974a75fe9efb958e528e02486b3dc6cfa6673ff1b52e81"
+      "expectedArtifactSha256": "385154b81d370328f6aab36ef5f20e90c270c4b16aeb741068e27db73731d69d"
     },
     {
       "name": "mgba",
@@ -131,7 +131,7 @@
         "-fno-strict-overflow",
         "-fno-strict-aliasing"
       ],
-      "expectedArtifactSha256": "024f344b85fabae121d630f2d7b8a5ce05fd52b411d71c5c56855daa3c573deb"
+      "expectedArtifactSha256": "ebeccffc04327b5a7f953fa0c9278c82dad6e5cd9b27c0c1f9750aba96dcaf96"
     },
     {
       "name": "froggba",
@@ -177,7 +177,7 @@
         "-fno-strict-overflow",
         "-fno-strict-aliasing"
       ],
-      "expectedArtifactSha256": "1e682f6d90262c563dea79399cd268efc0d93b21d8e015bd748f09adf64a8107"
+      "expectedArtifactSha256": "d4a6c3ec358ae57fe6518a0f748394bf16a2601eb405ea40bc65060506b7b52c"
     },
     {
       "name": "tgbdual",
@@ -203,7 +203,7 @@
         "-fno-strict-aliasing",
         "-DPSP"
       ],
-      "expectedArtifactSha256": "a87f83eb929bc594717cbf4eb2858ebfaf4582c75116da2588bb586fcaa9e4ae"
+      "expectedArtifactSha256": "f9275735443c2f531dfce74f53038df21820241029355f3e2bd87378d526ad69"
     },
     {
       "name": "fceumm",
@@ -230,7 +230,7 @@
         "-fno-strict-aliasing",
         "-DPSP"
       ],
-      "expectedArtifactSha256": "0c9a1405a618c6cecfd5561c12c0fd79b3b6c922fad59b7bd1211313585d8fff"
+      "expectedArtifactSha256": "f9f2a05592c058226abda54ee1c9cb7d420d2a62f4504aeb6c46ffedff1fae6f"
     },
     {
       "name": "quicknes",
@@ -260,7 +260,7 @@
         "-fno-strict-aliasing",
         "-UPSP"
       ],
-      "expectedArtifactSha256": "ca9dbde7fb8f18fef278e1350d73fd494700eb771397f69762b5f170f49bb9f7"
+      "expectedArtifactSha256": "0123c17f54becf24686c604a3301e916af3309970478be1e5da8c76901a0589e"
     },
     {
       "name": "snes9x2005",
@@ -313,7 +313,7 @@
         "-fno-strict-aliasing",
         "-UPSP"
       ],
-      "expectedArtifactSha256": "52e9968d49876cbad1ed2b2cb83c57e411a016059983eeead2baff23430caae3"
+      "expectedArtifactSha256": "574072c9baf8118ec56bfe9a6dd23d7b88e5bd8f037b42abd44b63dda7f93057"
     },
     {
       "name": "snes9x2005_plus",
@@ -347,7 +347,7 @@
         "-fno-strict-aliasing",
         "-UPSP"
       ],
-      "expectedArtifactSha256": "c9128bd67fd2c2d4f39647f39f99d59775d0738a27ae1c25895e51d18e277434"
+      "expectedArtifactSha256": "891850d805fda5a7049f25c24c492949018bd3434de92d5b196e6d8d8152077b"
     },
     {
       "name": "picodrive",
@@ -381,7 +381,7 @@
         "-fno-strict-overflow",
         "-fno-strict-aliasing"
       ],
-      "expectedArtifactSha256": "bff18bb109b484a9e4280c8293e730ed42f4097795cbb8536ea35d54cba04b96"
+      "expectedArtifactSha256": "ec73ecc044a5a5d5dab6bad28f1fa0179ccb0e397b35b1b1dffcba2a52b6cfeb"
     },
     {
       "name": "smsplus",
@@ -407,7 +407,7 @@
         "-fno-strict-overflow",
         "-fno-strict-aliasing"
       ],
-      "expectedArtifactSha256": "13f535e88e3d1227d8f82b4460a13c32652a3c31010a0b89cf30be8a7a2eabbc"
+      "expectedArtifactSha256": "d4af182e243e64932cff48a24848f29b2c1290412b4b73f4b756f5809401f253"
     },
     {
       "name": "pcefast",
@@ -443,7 +443,7 @@
         "-fno-strict-overflow",
         "-fno-strict-aliasing"
       ],
-      "expectedArtifactSha256": "058bf798bfed1d65b132cadb90ba535d6fe8a0f26c3050292eefb68b17213e79"
+      "expectedArtifactSha256": "ca179cafa7ba9c6c79ba74a2bd99fa2bf94c1ac30d8dd8663c4e1a4b627d320a"
     }
   ]
 }

@@ -1,23 +1,28 @@
 # Changelog
 
-## Unreleased
+## v1.0.0-beta.10
 
-- **Fast forward and rewind.** While a game runs, R + Select toggles fast
-  forward and L + Select toggles rewind (hold R or L, then press Select;
-  the other order works too). Press the same keys again, or X, to stop;
-  opening the pause menu stops them too. The game's sound is muted while
-  either runs. Settings > Controls changes the keys (R/L + Select,
+Fast forward and rewind.
+
+- **Fast forward and rewind.** While a game runs, hold R and press Select
+  to fast forward, or hold L and press Select to rewind (pressing Select
+  first works too). Press the same keys again, or X, to stop; opening the
+  pause menu stops them too. Game sound is muted and skipped while either
+  runs. Settings > Controls changes the keys (R/L + Select,
   Right/Left + Select, or Off) and the fast-forward speed (2x, 3x, 4x or
-  Max). Rewind keeps snapshots every few frames in memory the running game
-  leaves free, stored as differences, so Game Boy games get about two
-  minutes of history. gpSP gets rewind memory set aside before it builds
-  its ROM cache: a game the cache would hold whole still fits whole (on a
-  PSP-1000 an 8 MB game leaves about 1.4 MB for rewind, a few seconds or
-  more), while a ROM that pages anyway gives up 3 MB of cache and pages a
-  little more often. Standalone emulators
-  (Snes9xTYL, FrogGBA) do not have either. Checked in PPSSPP only; the cost
-  of snapshots on real hardware is not yet measured (the log's
-  `perf rewind:` line shows it).
+  Max). On a PSP-3000, Game Boy fast forward runs at about 1.6-1.8x; GBA
+  (gpSP) runs much faster in PPSSPP, about 6x.
+- **Rewind memory.** Rewind keeps snapshots every few frames in memory the
+  running game leaves free, stored as differences, so Game Boy games get
+  about two minutes of history. gpSP sets rewind memory aside before it
+  builds its ROM cache: a game the cache would hold whole still fits whole
+  (on a PSP-1000 an 8 MB game leaves about 1.4 MB for rewind, a few
+  seconds or more), while a ROM that pages anyway gives up 3 MB of cache
+  and pages a little more often. gpSP rewind updates about 10 times a
+  second. The standalone emulators (Snes9xTYL, FrogGBA) have neither.
+- **Logs.** The previous session's log is kept as
+  `RETROSHELL/retroshell.prev.log`, and fast forward and rewind write a
+  speed line to the log once a second.
 
 ## v1.0.0-beta.9
 
